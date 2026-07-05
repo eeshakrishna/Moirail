@@ -1,0 +1,14 @@
+fastapi
+uvicorn
+python-multipart
+spacy
+python-docx
+pydantic
+sqlalchemy
+psycopg2-binary
+alembic
+python-dotenv
+networkx
+chromadb
+sentence-transformers
+groq
