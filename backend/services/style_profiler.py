@@ -1,12 +1,6 @@
-from groq import Groq
-import json
-import os
 from typing import Dict
-from dotenv import load_dotenv
 
-load_dotenv()
-
-client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+from services.llm import chat_json
 
 # ── The three writing prompts shown on first login ─────────────────────────
 # Frontend (Session 6+) fetches these and renders them as a 3-step flow.
@@ -67,52 +61,30 @@ def get_prompts() -> Dict:
 
 def analyze_style(continuation: str, climax: str, character_voice: str) -> Dict:
     """
-    Sends the three writing samples to Groq and returns a structured
-    style profile dict. Falls back to a generic profile on parse failure
-    rather than raising, so a bad LLM response never blocks story upload flow.
+    Sends the three writing samples to the LLM and returns a structured
+    style profile dict.
+
+    Raises services.llm.LLMError if the call fails. The router turns that
+    into an HTTP error, so a placeholder "unspecified" profile is never saved
+    and then used to steer recommendations.
     """
-    prompt = STYLE_ANALYSIS_PROMPT.format(
-        continuation=continuation,
-        climax=climax,
-        character_voice=character_voice
+    profile = chat_json(
+        STYLE_ANALYSIS_PROMPT.format(
+            continuation=continuation,
+            climax=climax,
+            character_voice=character_voice
+        ),
+        max_tokens=400,
+        temperature=0.3
     )
 
-    try:
-        response = client.chat.completions.create(
-            model="llama-3.1-8b-instant",
-            messages=[{"role": "user", "content": prompt}],
-            max_tokens=300,
-            temperature=0.3
-        )
-
-        raw = response.choices[0].message.content.strip()
-
-        if raw.startswith("```"):
-            raw = raw.split("```")[1]
-            if raw.startswith("json"):
-                raw = raw[4:]
-        raw = raw.strip()
-
-        profile = json.loads(raw)
-
-        # normalize shape defensively
-        return {
-            "tone": str(profile.get("tone", "unspecified")),
-            "pacing": str(profile.get("pacing", "unspecified")),
-            "vocabulary": str(profile.get("vocabulary", "unspecified")),
-            "sentence_style": str(profile.get("sentence_style", "unspecified")),
-            "dialogue_style": str(profile.get("dialogue_style", "unspecified")),
-            "recurring_themes": list(profile.get("recurring_themes", [])),
-            "summary": str(profile.get("summary", ""))
-        }
-
-    except (json.JSONDecodeError, Exception) as e:
-        return {
-            "tone": "unspecified",
-            "pacing": "unspecified",
-            "vocabulary": "unspecified",
-            "sentence_style": "unspecified",
-            "dialogue_style": "unspecified",
-            "recurring_themes": [],
-            "summary": f"Style analysis failed: {str(e)}"
-        }
+    # normalize shape defensively
+    return {
+        "tone": str(profile.get("tone", "unspecified")),
+        "pacing": str(profile.get("pacing", "unspecified")),
+        "vocabulary": str(profile.get("vocabulary", "unspecified")),
+        "sentence_style": str(profile.get("sentence_style", "unspecified")),
+        "dialogue_style": str(profile.get("dialogue_style", "unspecified")),
+        "recurring_themes": list(profile.get("recurring_themes", [])),
+        "summary": str(profile.get("summary", ""))
+    }

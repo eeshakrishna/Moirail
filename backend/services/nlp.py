@@ -1,9 +1,33 @@
 import spacy
+from spacy.language import Language
 from models.schemas import Entity
 from typing import List
 
-# Load once at startup — not on every request
+
+@Language.component("newline_sentencizer")
+def newline_sentencizer(doc):
+    """
+    Forces a sentence break after every line break.
+
+    The parser decides sentence boundaries from context and sometimes merges
+    two lines into one sentence ("...cannot swim.\\nJon Snow has never left
+    the Wall..."). Relationships and facts are built per sentence, so a merged
+    sentence links entities that have nothing to do with each other and
+    produces false contradictions. Stories are written line by line or
+    paragraph by paragraph, so a newline is always a safe place to break.
+    The parser keeps these preset boundaries and only adds its own within lines.
+    """
+    for i, token in enumerate(doc[:-1]):
+        if token.is_space and "\n" in token.text:
+            doc[i + 1].is_sent_start = True
+    return doc
+
+
+# Load once at startup, not on every request. Shared by graph_builder so the
+# transformer model is only held in memory once.
 nlp = spacy.load("en_core_web_trf")
+nlp.add_pipe("newline_sentencizer", before="parser")
+
 
 def extract_entities(text: str) -> List[Entity]:
     doc = nlp(text)
@@ -16,6 +40,7 @@ def extract_entities(text: str) -> List[Entity]:
             end=ent.end_char
         ))
     return entities
+
 
 def extract_text_from_docx(file_bytes: bytes) -> str:
     import io

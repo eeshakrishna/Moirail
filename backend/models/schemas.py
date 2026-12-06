@@ -90,11 +90,14 @@ class Contradiction(BaseModel):
     sentence_b: str
     fix_suggestion: Optional[str] = None
     plot_direction: Optional[str] = None
+    recommendation_error: Optional[str] = None  # set when suggestions couldn't be generated
 
 
 class ContradictionResponse(BaseModel):
     story_id: int
     facts_checked: int
+    pairs_checked: int          # pairs that reached the LLM (stage 3)
+    llm_errors: int             # how many of those LLM checks failed
     contradictions: List[Contradiction]
     contradiction_count: int
     style_profile_applied: bool

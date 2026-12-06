@@ -1,14 +1,8 @@
-from groq import Groq
-import json
-import os
 import asyncio
-from typing import List, Dict, Optional
-from dotenv import load_dotenv
+from typing import Dict, List
+
+from services.llm import LLMError, chat_json
 from services.vector_store import search_story_facts
-
-load_dotenv()
-
-client = Groq(api_key=os.getenv("GROQ_API_KEY"))
 
 CONTRADICTION_PROMPT = """You are a narrative consistency checker.
 
@@ -27,135 +21,112 @@ Rules:
 Respond with ONLY valid JSON, no markdown, no explanation:
 {{"is_contradiction": true or false, "confidence": 0.0 to 1.0, "reason": "one sentence", "severity": "low" or "medium" or "high"}}"""
 
+# If neither fact contains one of these, the pair is very unlikely to be a
+# contradiction, so we skip the LLM call.
+CONTRADICTION_SIGNALS = [
+    "never", "always", "cannot", "can't", "impossible",
+    "terrified", "afraid", "fear", "only", "first", "last",
+    "dead", "alive", "killed", "born", "left", "stayed",
+    "visited", "swam", "flew", "commanded", "led", "ruled"
+]
 
-def extract_primary_entity(fact_text: str) -> str:
+
+def _entities(fact: Dict) -> set:
+    """The entities a fact is about, from the metadata stored alongside it in ChromaDB."""
+    return {
+        e.strip().lower()
+        for e in (fact.get("source_entity", ""), fact.get("target_entity", ""))
+        if e and e.strip()
+    }
+
+
+def same_entity_check(fact_a: Dict, fact_b: Dict) -> bool:
+    """Do these two facts share at least one entity? If not, they can't contradict."""
+    return bool(_entities(fact_a) & _entities(fact_b))
+
+
+def rule_based_prefilter(fact_a: Dict, fact_b: Dict) -> bool:
     """
-    Extract the primary entity from a fact string.
-    Fact format: "Entity RELATION Target. Context: sentence"
-    Returns the subject entity for grouping.
+    Fast check before calling the LLM. Returns True if the pair is worth
+    checking. Removes obviously unrelated pairs without any API call.
     """
-    try:
-        return fact_text.split(" ")[0] + " " + fact_text.split(" ")[1]
-    except IndexError:
-        return fact_text.split(" ")[0]
+    text_a = fact_a["fact"].lower()
+    text_b = fact_b["fact"].lower()
 
-
-def same_entity_check(fact_a: str, fact_b: str) -> bool:
-    """
-    Quick check — do these two facts share a primary entity?
-    If not, skip the LLM call entirely.
-    """
-    entity_a = extract_primary_entity(fact_a).lower()
-    entity_b = extract_primary_entity(fact_b).lower()
-
-    # check if either entity appears in the other fact
-    return (
-        entity_a in fact_b.lower() or
-        entity_b in fact_a.lower() or
-        entity_a == entity_b
-    )
-
-
-def rule_based_prefilter(fact_a: str, fact_b: str) -> bool:
-    """
-    Fast rule-based check before calling LLM.
-    Returns True if the pair is worth checking, False to skip.
-
-    This eliminates obviously unrelated pairs without any API call.
-    """
-    fact_a_lower = fact_a.lower()
-    fact_b_lower = fact_b.lower()
-
-    # skip if facts are identical
-    if fact_a_lower == fact_b_lower:
+    if text_a == text_b:
         return False
 
-    # skip if no shared entity
+    # Facts taken from the same sentence aren't independent claims. One
+    # sentence gives several entity-pair facts, and comparing them only
+    # tests the auto-generated relation labels against each other.
+    if fact_a.get("sentence") and fact_a.get("sentence") == fact_b.get("sentence"):
+        return False
+
     if not same_entity_check(fact_a, fact_b):
         return False
 
-    # contradiction signal words — if neither fact has any, skip
-    contradiction_signals = [
-        "never", "always", "cannot", "can't", "impossible",
-        "terrified", "afraid", "fear", "only", "first", "last",
-        "dead", "alive", "killed", "born", "left", "stayed",
-        "visited", "swam", "flew", "commanded", "led", "ruled"
-    ]
-
-    has_signal = any(
-        word in fact_a_lower or word in fact_b_lower
-        for word in contradiction_signals
-    )
-
-    return has_signal
+    return any(w in text_a or w in text_b for w in CONTRADICTION_SIGNALS)
 
 
 def check_contradiction_sync(fact_a: str, fact_b: str) -> Dict:
-    """Single synchronous LLM contradiction check."""
-    prompt = CONTRADICTION_PROMPT.format(fact_a=fact_a, fact_b=fact_b)
-
-    try:
-        response = client.chat.completions.create(
-            model="llama-3.1-8b-instant",
-            messages=[{"role": "user", "content": prompt}],
-            max_tokens=100,
-            temperature=0.1
-        )
-
-        raw = response.choices[0].message.content.strip()
-
-        # strip markdown fences if model adds them
-        if raw.startswith("```"):
-            raw = raw.split("```")[1]
-            if raw.startswith("json"):
-                raw = raw[4:]
-        raw = raw.strip()
-
-        result = json.loads(raw)
-
-        return {
-            "is_contradiction": bool(result.get("is_contradiction", False)),
-            "confidence":       float(result.get("confidence", 0.0)),
-            "reason":           str(result.get("reason", "")),
-            "severity":         str(result.get("severity", "low"))
-        }
-
-    except (json.JSONDecodeError, Exception) as e:
-        return {
-            "is_contradiction": False,
-            "confidence":       0.0,
-            "reason":           f"Parse error: {str(e)}",
-            "severity":         "low"
-        }
-
-
-async def check_pair_async(
-    fact_a: str,
-    fact_b: str,
-    meta: Dict
-) -> Optional[Dict]:
-    """Async wrapper for parallel LLM calls."""
-    loop = asyncio.get_event_loop()
-    result = await loop.run_in_executor(
-        None,
-        check_contradiction_sync,
-        fact_a,
-        fact_b
+    """Single LLM contradiction check. Raises LLMError if the call fails."""
+    result = chat_json(
+        CONTRADICTION_PROMPT.format(fact_a=fact_a, fact_b=fact_b),
+        max_tokens=150,
+        temperature=0.1
     )
+    return {
+        "is_contradiction": bool(result.get("is_contradiction", False)),
+        "confidence":       float(result.get("confidence", 0.0)),
+        "reason":           str(result.get("reason", "")),
+        "severity":         str(result.get("severity", "low"))
+    }
 
-    if result["is_contradiction"] and \
-       result["confidence"] >= meta["confidence_threshold"]:
+
+async def check_pair_async(pair: Dict) -> Dict:
+    """
+    Runs one LLM check in a worker thread so checks happen in parallel.
+    Returns {"contradiction": dict or None, "error": str or None}.
+    """
+    loop = asyncio.get_running_loop()
+    try:
+        result = await loop.run_in_executor(
+            None, check_contradiction_sync, pair["fact_a"], pair["fact_b"]
+        )
+    except LLMError as e:
+        return {"contradiction": None, "error": str(e)}
+
+    if result["is_contradiction"] and result["confidence"] >= pair["confidence_threshold"]:
         return {
-            "fact_a":     fact_a,
-            "fact_b":     fact_b,
-            "confidence": result["confidence"],
-            "reason":     result["reason"],
-            "severity":   result["severity"],
-            "similarity": meta["similarity"],
-            "sentence_a": meta["sentence_a"],
-            "sentence_b": meta["sentence_b"]
+            "contradiction": {
+                "fact_a":     pair["fact_a"],
+                "fact_b":     pair["fact_b"],
+                "confidence": result["confidence"],
+                "reason":     result["reason"],
+                "severity":   result["severity"],
+                "similarity": pair["similarity"],
+                "sentence_a": pair["sentence_a"],
+                "sentence_b": pair["sentence_b"]
+            },
+            "error": None
         }
-    return None
+    return {"contradiction": None, "error": None}
+
+
+def deduplicate(contradictions: List[Dict]) -> List[Dict]:
+    """
+    One contradiction per pair of source sentences, keeping the highest
+    confidence. A single sentence often produces several facts. For example,
+    "Jon Snow has never left the Wall and knows nothing of the South" gives
+    Jon/Wall and Jon/South. Without this, one real contradiction would show
+    up once for every fact taken from those sentences.
+    """
+    best: Dict[frozenset, Dict] = {}
+    for c in contradictions:
+        key = frozenset((c["sentence_a"], c["sentence_b"]))
+        if key not in best or c["confidence"] > best[key]["confidence"]:
+            best[key] = c
+    return sorted(best.values(), key=lambda x: x["confidence"], reverse=True)
 
 
 async def find_contradictions_async(
@@ -165,15 +136,17 @@ async def find_contradictions_async(
     confidence_threshold: float = 0.85,
     top_k: int = 3,
     max_pairs: int = 20
-) -> List[Dict]:
+) -> Dict:
     """
     Three-stage pipeline:
     1. Vector similarity filter  — only check similar facts
     2. Rule-based pre-filter     — skip obviously unrelated pairs
     3. Parallel LLM checks       — only on pairs that passed both filters
+
+    Returns {"contradictions": [...], "pairs_checked": int, "errors": [str]}.
     """
     pairs_to_check = []
-    checked_pairs  = set()
+    seen_pairs = set()
 
     # ── Stage 1: Vector similarity filter ─────────────────────────────────
     for new_fact in new_facts:
@@ -181,26 +154,20 @@ async def find_contradictions_async(
         if not new_fact_text:
             continue
 
-        similar_facts = search_story_facts(
-            story_id,
-            new_fact_text,
-            n_results=top_k + 1
-        )
-
-        for similar in similar_facts:
+        for similar in search_story_facts(story_id, new_fact_text, n_results=top_k + 1):
             if similar["fact"] == new_fact_text:
                 continue
             if similar["similarity"] < similarity_threshold:
                 continue
 
-            pair_key = tuple(sorted([new_fact_text, similar["fact"]]))
-            if pair_key in checked_pairs:
+            pair_key = frozenset((new_fact_text, similar["fact"]))
+            if pair_key in seen_pairs:
                 continue
-            checked_pairs.add(pair_key)
+            seen_pairs.add(pair_key)
 
             # ── Stage 2: Rule-based pre-filter ────────────────────────────
-            if not rule_based_prefilter(new_fact_text, similar["fact"]):
-                continue  # skip — save the LLM call
+            if not rule_based_prefilter(new_fact, similar):
+                continue
 
             pairs_to_check.append({
                 "fact_a":               new_fact_text,
@@ -211,26 +178,22 @@ async def find_contradictions_async(
                 "confidence_threshold": confidence_threshold
             })
 
-            # hard cap on LLM calls per request
             if len(pairs_to_check) >= max_pairs:
                 break
-
         if len(pairs_to_check) >= max_pairs:
             break
 
     if not pairs_to_check:
-        return []
+        return {"contradictions": [], "pairs_checked": 0, "errors": []}
 
     # ── Stage 3: Parallel LLM checks ──────────────────────────────────────
-    tasks = [
-        check_pair_async(p["fact_a"], p["fact_b"], p)
-        for p in pairs_to_check
-    ]
+    results = await asyncio.gather(*(check_pair_async(p) for p in pairs_to_check))
 
-    results  = await asyncio.gather(*tasks)
-    contradictions = [r for r in results if r is not None]
-
-    return sorted(contradictions, key=lambda x: x["confidence"], reverse=True)
+    return {
+        "contradictions": deduplicate([r["contradiction"] for r in results if r["contradiction"]]),
+        "pairs_checked":  len(pairs_to_check),
+        "errors":         [r["error"] for r in results if r["error"]]
+    }
 
 
 def find_contradictions(
@@ -240,13 +203,8 @@ def find_contradictions(
     confidence_threshold: float = 0.85,
     top_k: int = 3,
     max_pairs: int = 20
-) -> List[Dict]:
-    """Sync wrapper for non-async callers."""
+) -> Dict:
+    """Sync wrapper for non-async callers. See find_contradictions_async."""
     return asyncio.run(find_contradictions_async(
-        story_id,
-        new_facts,
-        similarity_threshold,
-        confidence_threshold,
-        top_k,
-        max_pairs
+        story_id, new_facts, similarity_threshold, confidence_threshold, top_k, max_pairs
     ))

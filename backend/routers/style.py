@@ -4,6 +4,7 @@ from models.database import get_db
 from models import orm
 from models.schemas import StyleProfileSubmit, StyleProfileResponse, PromptsResponse
 from services.style_profiler import get_prompts, analyze_style
+from services.llm import LLMError
 import json
 
 router = APIRouter()
@@ -25,11 +26,14 @@ def submit_style_responses(
     if not story:
         raise HTTPException(status_code=404, detail="Story not found")
 
-    profile_json = analyze_style(
-        continuation=payload.continuation,
-        climax=payload.climax_resolution,
-        character_voice=payload.character_voice
-    )
+    try:
+        profile_json = analyze_style(
+            continuation=payload.continuation,
+            climax=payload.climax_resolution,
+            character_voice=payload.character_voice
+        )
+    except LLMError as e:
+        raise HTTPException(status_code=502, detail=f"Style analysis failed: {e}")
 
     existing = db.query(orm.StyleProfile).filter(
         orm.StyleProfile.story_id == story_id

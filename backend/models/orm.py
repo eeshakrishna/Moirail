@@ -13,10 +13,11 @@ class Story(Base):
     word_count = Column(Integer)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
-    entities = relationship("Entity", back_populates="story", cascade="all, delete")
-    relationships = relationship("EntityRelationship", back_populates="story", cascade="all, delete")
+    entities = relationship("Entity", back_populates="story", cascade="all, delete", passive_deletes=True)
+    relationships = relationship("EntityRelationship", back_populates="story", cascade="all, delete", passive_deletes=True)
     style_profile = relationship(
-        "StyleProfile", back_populates="story", cascade="all, delete", uselist=False
+        "StyleProfile", back_populates="story", cascade="all, delete", uselist=False,
+        passive_deletes=True
     )
 
 
@@ -24,7 +25,7 @@ class Entity(Base):
     __tablename__ = "entities"
 
     id = Column(Integer, primary_key=True, index=True)
-    story_id = Column(Integer, ForeignKey("stories.id"), nullable=False)
+    story_id = Column(Integer, ForeignKey("stories.id", ondelete="CASCADE"), nullable=False)
     text = Column(String, nullable=False)
     label = Column(String, nullable=False)
     start = Column(Integer)
@@ -38,7 +39,7 @@ class EntityRelationship(Base):
     __tablename__ = "entity_relationships"
 
     id = Column(Integer, primary_key=True, index=True)
-    story_id = Column(Integer, ForeignKey("stories.id"), nullable=False)
+    story_id = Column(Integer, ForeignKey("stories.id", ondelete="CASCADE"), nullable=False)
     source_entity = Column(String, nullable=False)
     source_label = Column(String, nullable=False)
     target_entity = Column(String, nullable=False)
@@ -61,7 +62,7 @@ class StyleProfile(Base):
     __tablename__ = "style_profiles"
 
     id = Column(Integer, primary_key=True, index=True)
-    story_id = Column(Integer, ForeignKey("stories.id"), unique=True, nullable=False)
+    story_id = Column(Integer, ForeignKey("stories.id", ondelete="CASCADE"), unique=True, nullable=False)
 
     # raw prompt responses, kept for re-analysis / debugging
     continuation_response = Column(Text, nullable=False)

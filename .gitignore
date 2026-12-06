@@ -7,3 +7,11 @@ venv/
 .venv/
 .DS_Store
 .vscode/
+
+# annotation tool: regenerable inputs and local state
+# (books/texts come from fetch_books.py, snippets_cache from snippet_loader)
+tools/annotation_tool/books/
+tools/annotation_tool/texts/
+tools/annotation_tool/snippets_cache/
+tools/annotation_tool/progress.json
+tools/annotation_tool/dataset_export.json

@@ -45,26 +45,31 @@ def get_contradictions(
         return ContradictionResponse(
             story_id=story_id,
             facts_checked=0,
+            pairs_checked=0,
+            llm_errors=0,
             contradictions=[],
             contradiction_count=0,
             style_profile_applied=False
         )
 
-    # run contradiction detection
-    contradictions = find_contradictions(
-        story_id=story_id,
-        new_facts=all_facts,
-        similarity_threshold=0.15,
-        confidence_threshold=0.6,
-        top_k=3
-    )
+    # run contradiction detection, using the service defaults
+    # (similarity > 0.35, confidence >= 0.85)
+    result = find_contradictions(story_id=story_id, new_facts=all_facts)
+
+    # If every LLM check failed, "0 contradictions" would be a lie. Fail loudly.
+    if result["pairs_checked"] and len(result["errors"]) == result["pairs_checked"]:
+        raise HTTPException(
+            status_code=502,
+            detail=f"All {result['pairs_checked']} LLM contradiction checks failed. "
+                   f"First error: {result['errors'][0]}"
+        )
 
     # Session 7 — attach recommendations, using style profile as voice
     # context if the writer has completed the writing prompts for this story
     style_profile = _get_style_profile(db, story_id)
 
     enriched = []
-    for c in contradictions:
+    for c in result["contradictions"]:
         rec = generate_recommendation(
             fact_a=c["fact_a"],
             fact_b=c["fact_b"],
@@ -74,12 +79,15 @@ def get_contradictions(
         enriched.append(ContradictionSchema(
             **c,
             fix_suggestion=rec["fix_suggestion"],
-            plot_direction=rec["plot_direction"]
+            plot_direction=rec["plot_direction"],
+            recommendation_error=rec["error"]
         ))
 
     return ContradictionResponse(
         story_id=story_id,
         facts_checked=len(all_facts),
+        pairs_checked=result["pairs_checked"],
+        llm_errors=len(result["errors"]),
         contradictions=enriched,
         contradiction_count=len(enriched),
         style_profile_applied=style_profile is not None

@@ -1,15 +1,12 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from routers import upload, stories, graph, search, contradictions
-from models.database import engine
-from models import orm
-from routers import style
+
 from models.database import Base, engine
-from models import orm
+from models import orm  # noqa: F401  (registers ORM models on Base before create_all)
+from routers import upload, stories, graph, search, contradictions, style
 
-
-
-orm.Base.metadata.create_all(bind=engine)
+# only creates tables that don't exist yet: safe, won't touch existing data
+Base.metadata.create_all(bind=engine)
 
 app = FastAPI(
     title="Moirail API",
@@ -27,12 +24,10 @@ app.add_middleware(
 app.include_router(upload.router, prefix="/api/v1", tags=["upload"])
 app.include_router(stories.router, prefix="/api/v1", tags=["stories"])
 app.include_router(graph.router, prefix="/api/v1", tags=["graph"])
-app.include_router(search.router,  prefix="/api/v1", tags=["search"])
+app.include_router(search.router, prefix="/api/v1", tags=["search"])
 app.include_router(contradictions.router, prefix="/api/v1", tags=["contradictions"])
-app.include_router(style.router, prefix="/api/v1")
+app.include_router(style.router, prefix="/api/v1", tags=["style"])
 
-
-Base.metadata.create_all(bind=engine)  # only creates tables that don't exist yet — safe, won't touch existing data
 
 @app.get("/")
 def root():

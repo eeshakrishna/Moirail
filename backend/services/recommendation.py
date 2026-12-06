@@ -1,12 +1,6 @@
-from groq import Groq
-import json
-import os
 from typing import Dict, Optional
-from dotenv import load_dotenv
 
-load_dotenv()
-
-client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+from services.llm import LLMError, chat_json
 
 RECOMMENDATION_PROMPT = """You are a story consistency coach helping a writer resolve a plot contradiction.
 
@@ -50,8 +44,10 @@ def generate_recommendation(
     Generates a fix suggestion + plot direction for a single contradiction.
     If a style_profile dict is provided, suggestions are written to match
     the author's inferred voice (Session 7 Story Coach behavior).
-    Falls back to generic suggestions on parse failure — never raises,
-    so a bad LLM response never breaks the contradictions endpoint.
+    Never raises, so one failed recommendation doesn't break the whole
+    contradictions response. On failure both suggestions are None and
+    "error" says why, so the UI can show a "couldn't generate" state instead
+    of displaying an error message as if it were a suggestion.
     """
     style_context, style_instruction = _build_style_context(style_profile)
 
@@ -64,30 +60,12 @@ def generate_recommendation(
     )
 
     try:
-        response = client.chat.completions.create(
-            model="llama-3.1-8b-instant",
-            messages=[{"role": "user", "content": prompt}],
-            max_tokens=200,
-            temperature=0.4
-        )
+        result = chat_json(prompt, max_tokens=250, temperature=0.4)
+    except LLMError as e:
+        return {"fix_suggestion": None, "plot_direction": None, "error": str(e)}
 
-        raw = response.choices[0].message.content.strip()
-
-        if raw.startswith("```"):
-            raw = raw.split("```")[1]
-            if raw.startswith("json"):
-                raw = raw[4:]
-        raw = raw.strip()
-
-        result = json.loads(raw)
-
-        return {
-            "fix_suggestion": str(result.get("fix_suggestion", "")),
-            "plot_direction": str(result.get("plot_direction", ""))
-        }
-
-    except (json.JSONDecodeError, Exception) as e:
-        return {
-            "fix_suggestion": f"Could not generate suggestion: {str(e)}",
-            "plot_direction": ""
-        }
+    return {
+        "fix_suggestion": str(result.get("fix_suggestion", "")) or None,
+        "plot_direction": str(result.get("plot_direction", "")) or None,
+        "error": None
+    }

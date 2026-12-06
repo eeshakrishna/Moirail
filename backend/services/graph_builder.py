@@ -1,9 +1,7 @@
-import spacy
 import networkx as nx
-from typing import List, Dict, Tuple
+from typing import List, Dict
 from models.schemas import Entity
-
-nlp = spacy.load("en_core_web_trf")
+from services.nlp import nlp  # shared model, includes the newline sentence splitter
 
 # Entity pairs worth connecting — skip noise like DATE + CARDINAL
 MEANINGFUL_PAIRS = {
