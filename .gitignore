@@ -15,3 +15,4 @@ tools/annotation_tool/texts/
 tools/annotation_tool/snippets_cache/
 tools/annotation_tool/progress.json
 tools/annotation_tool/dataset_export.json
+tools/annotation_tool/dataset/

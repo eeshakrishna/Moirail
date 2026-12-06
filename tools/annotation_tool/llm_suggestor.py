@@ -41,6 +41,19 @@ def find_all_occurrences(text: str, substring: str) -> list:
     return spans
 
 
+def drop_overlapping(labels: list) -> list:
+    """
+    spaCy NER can't train on overlapping spans. Keeps the longest span where
+    spans overlap (ties: the earlier one) and returns them sorted by position.
+    labels: list of {"start", "end", "label"}.
+    """
+    kept = []
+    for lab in sorted(labels, key=lambda l: (-(l["end"] - l["start"]), l["start"])):
+        if all(lab["end"] <= k["start"] or lab["start"] >= k["end"] for k in kept):
+            kept.append(lab)
+    return sorted(kept, key=lambda l: l["start"])
+
+
 def extract_json_objects(text: str):
     """
     Scans raw text for balanced {...} blocks and parses each as JSON,

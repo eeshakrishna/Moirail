@@ -76,14 +76,15 @@ current_snippet = snippets[st.session_state.snippet_index]
 if st.session_state.get("suggestions") is None:
     with st.spinner("Asking the LLM for suggestions..."):
         st.session_state.suggestions = llm_suggestor.suggest_entities(current_snippet)
-    # decisions[i] = {"accept": bool, "label": str, "chosen_occurrence": (start,end) or None}
+    # decisions[i] = {"accept": bool, "label": str, "chosen_occurrences": [(start,end), ...]}
+    # Defaults to ALL occurrences: an unlabelled repeat mention becomes a
+    # training example saying "this is not an entity".
     st.session_state.decisions = []
     for s in st.session_state.suggestions:
-        first_occ = s["occurrences"][0] if s["occurrences"] else None
         st.session_state.decisions.append({
             "accept": bool(s["occurrences"]),  # default-check only if it actually exists in text
             "label": s["label"],
-            "chosen_occurrence": first_occ
+            "chosen_occurrences": list(s["occurrences"])
         })
     st.session_state.manual_additions = []  # user-added entities not suggested by LLM
 
@@ -116,8 +117,9 @@ def build_preview_html(text, spans_labels):
 
 accepted_spans = []
 for d in decisions:
-    if d["accept"] and d["chosen_occurrence"]:
-        accepted_spans.append((d["chosen_occurrence"][0], d["chosen_occurrence"][1], d["label"]))
+    if d["accept"]:
+        for occ in d["chosen_occurrences"]:
+            accepted_spans.append((occ[0], occ[1], d["label"]))
 for m in st.session_state.manual_additions:
     accepted_spans.append((m["start"], m["end"], m["label"]))
 
@@ -158,13 +160,15 @@ for i, s in enumerate(suggestions):
         decisions[i]["label"] = new_label
 
         if len(s["occurrences"]) > 1:
-            occ_options = [f"pos {o[0]}-{o[1]}" for o in s["occurrences"]]
+            occ_options = [f"All {len(s['occurrences'])} occurrences"] +                           [f"only pos {o[0]}-{o[1]}" for o in s["occurrences"]]
             chosen_idx = cols[2].selectbox(
                 "Which occurrence?", range(len(occ_options)),
-                format_func=lambda x: occ_options[x],
+                format_func=lambda x, opts=occ_options: opts[x],
                 key=f"occ_select_{st.session_state.snippet_index}_{i}"
             )
-            decisions[i]["chosen_occurrence"] = s["occurrences"][chosen_idx]
+            decisions[i]["chosen_occurrences"] = (
+                list(s["occurrences"]) if chosen_idx == 0 else [s["occurrences"][chosen_idx - 1]]
+            )
         else:
             cols[2].caption(f"pos {s['occurrences'][0][0]}-{s['occurrences'][0][1]}")
 
@@ -186,9 +190,10 @@ with st.form(key=f"manual_add_{st.session_state.snippet_index}"):
         if not occs:
             st.error("That exact text wasn't found in the snippet — check spelling/case.")
         else:
-            st.session_state.manual_additions.append({
-                "start": occs[0][0], "end": occs[0][1], "label": manual_label
-            })
+            # every occurrence, same reasoning as for suggestions
+            st.session_state.manual_additions.extend(
+                {"start": a, "end": b, "label": manual_label} for a, b in occs
+            )
             st.rerun()
 
 if st.session_state.manual_additions:
@@ -200,13 +205,15 @@ if st.session_state.manual_additions:
 st.divider()
 if st.button("Save annotations & go to next snippet", type="primary"):
     final_labels = [
-        {"start": d["chosen_occurrence"][0], "end": d["chosen_occurrence"][1], "label": d["label"]}
-        for d in decisions if d["accept"] and d["chosen_occurrence"]
+        {"start": occ[0], "end": occ[1], "label": d["label"]}
+        for d in decisions if d["accept"]
+        for occ in d["chosen_occurrences"]
     ]
     final_labels.extend([
         {"start": m["start"], "end": m["end"], "label": m["label"]}
         for m in st.session_state.manual_additions
     ])
+    final_labels = llm_suggestor.drop_overlapping(final_labels)
 
     storage.save_snippet_annotation(selected_book, current_snippet, final_labels)
 
