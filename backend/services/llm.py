@@ -9,6 +9,7 @@ contradiction check silently reading as "no contradiction").
 import json
 import logging
 import os
+from typing import Optional
 
 from dotenv import load_dotenv
 from groq import Groq
@@ -22,7 +23,13 @@ logger = logging.getLogger("moirail.llm")
 # (e.g. openai/gpt-oss-120b for harder calls) without touching code.
 MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 
-_client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+# The free tier allows ~8k tokens/minute, so bursts of parallel checks get
+# 429s. The SDK retries those with backoff and honours the server's
+# retry-after header, so more retries just means waiting instead of failing.
+_client = Groq(api_key=os.getenv("GROQ_API_KEY"), max_retries=6)
+
+# Most LLM calls allowed in flight at once (see contradiction stage 3).
+MAX_CONCURRENT_CALLS = int(os.getenv("LLM_MAX_CONCURRENCY", "4"))
 
 
 class LLMError(Exception):
@@ -45,7 +52,12 @@ def _extract_json_object(raw: str) -> dict:
         raise LLMError(f"Invalid JSON ({e}): {raw[:200]!r}") from e
 
 
-def chat_json(prompt: str, max_tokens: int = 300, temperature: float = 0.2) -> dict:
+def chat_json(
+    prompt: str,
+    max_tokens: int = 300,
+    temperature: float = 0.2,
+    model: Optional[str] = None
+) -> dict:
     """
     Sends a single-turn prompt and returns the parsed JSON object.
     Raises LLMError on any failure: network, empty output, unparseable output.
@@ -54,12 +66,13 @@ def chat_json(prompt: str, max_tokens: int = 300, temperature: float = 0.2) -> d
     extra tokens thinking before they answer, so we add headroom for them,
     otherwise they can use the whole budget thinking and return nothing.
     """
+    model = model or MODEL
     kwargs = {
-        "model": MODEL,
+        "model": model,
         "messages": [{"role": "user", "content": prompt}],
         "temperature": temperature,
     }
-    if _is_reasoning_model(MODEL):
+    if _is_reasoning_model(model):
         kwargs["reasoning_effort"] = "low"
         kwargs["max_completion_tokens"] = max_tokens + 1500
     else:

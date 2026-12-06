@@ -1,10 +1,10 @@
 from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
 from sqlalchemy.orm import Session
-from services.nlp import extract_entities, extract_text_from_docx
+from services.nlp import analyze, extract_text_from_docx
 from models.schemas import UploadResponse
 from models.database import get_db
 from models import orm
-from services.graph_builder import extract_relationships
+from services.graph_builder import extract_relationships, extract_statements
 from services.vector_store import embed_story_facts
 
 router = APIRouter()
@@ -37,8 +37,8 @@ async def upload_story(
     if not text.strip():
         raise HTTPException(status_code=400, detail="File appears to be empty")
 
-    # NLP
-    entities = extract_entities(text)
+    # NLP: one pass of the transformer gives both entities and sentences
+    entities, sentences = analyze(text)
     word_count = len(text.split())
 
     # save story
@@ -62,7 +62,7 @@ async def upload_story(
         db.add(db_entity)
 
     # extract and save relationships
-    relationships = extract_relationships(text, entities)
+    relationships = extract_relationships(text, entities, sentences)
 
     for rel in relationships:
         db_rel = orm.EntityRelationship(
@@ -81,7 +81,8 @@ async def upload_story(
     db.refresh(db_story)
 
     # embed facts into ChromaDB
-    facts_embedded = embed_story_facts(db_story.id, relationships)
+    statements = extract_statements(entities, sentences, relationships)
+    facts_embedded = embed_story_facts(db_story.id, relationships, statements)
 
     return UploadResponse(
         id=db_story.id,

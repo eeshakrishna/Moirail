@@ -1,7 +1,7 @@
 import spacy
 from spacy.language import Language
 from models.schemas import Entity
-from typing import List
+from typing import List, Tuple
 
 
 @Language.component("newline_sentencizer")
@@ -29,17 +29,28 @@ nlp = spacy.load("en_core_web_trf")
 nlp.add_pipe("newline_sentencizer", before="parser")
 
 
-def extract_entities(text: str) -> List[Entity]:
+# A sentence as (start_char, end_char, text). Plain tuples, so callers that
+# only need boundaries don't depend on spaCy objects.
+Sentence = Tuple[int, int, str]
+
+
+def analyze(text: str) -> Tuple[List[Entity], List[Sentence]]:
+    """Runs the pipeline once and returns entities and sentence boundaries."""
     doc = nlp(text)
-    entities = []
-    for ent in doc.ents:
-        entities.append(Entity(
-            text=ent.text,
-            label=ent.label_,
-            start=ent.start_char,
-            end=ent.end_char
-        ))
-    return entities
+    entities = [
+        Entity(text=ent.text, label=ent.label_, start=ent.start_char, end=ent.end_char)
+        for ent in doc.ents
+    ]
+    sentences = [(s.start_char, s.end_char, s.text) for s in doc.sents]
+    return entities, sentences
+
+
+def split_sentences(text: str) -> List[Sentence]:
+    return analyze(text)[1]
+
+
+def extract_entities(text: str) -> List[Entity]:
+    return analyze(text)[0]
 
 
 def extract_text_from_docx(file_bytes: bytes) -> str:

@@ -1,28 +1,39 @@
 import asyncio
+import os
 from typing import Dict, List
 
-from services.llm import LLMError, chat_json
+from services.llm import MAX_CONCURRENT_CALLS, LLMError, chat_json
 from services.vector_store import search_story_facts
+
+# The contradiction check is the core classifier, so it runs on the larger
+# model. On the fixtures (scripts/eval_contradictions.py) gpt-oss-20b scored
+# precision 0.77 / recall 1.00; gpt-oss-120b scored 1.00 / 1.00. It also has
+# its own rate-limit budget, separate from the 20b model used elsewhere.
+CLASSIFIER_MODEL = os.getenv("GROQ_CLASSIFIER_MODEL", "openai/gpt-oss-120b")
 
 CONTRADICTION_PROMPT = """You are a narrative consistency checker.
 
-Given two facts from the same story, determine if they contradict each other.
+Below are two statements taken word for word from the same story. Both mention: {shared}.
+Decide whether they contradict each other.
 
-Fact A: {fact_a}
-Fact B: {fact_b}
+Statement A: {sentence_a}
+Statement B: {sentence_b}
 
 Rules:
-- A contradiction requires the SAME entity to have conflicting states
+- A contradiction means the two statements cannot both be true about the same entity
 - "Jon Snow never left the Wall" vs "Jon Snow visited King's Landing" = contradiction
-- "Arya fears water" vs "Arya swam across a bay" = contradiction
-- Facts about DIFFERENT entities cannot contradict each other
-- Facts that could both be true simultaneously are NOT contradictions
+- "Arya fears water and cannot swim" vs "Arya swam across a bay" = contradiction
+- Statements that could both be true at once are NOT contradictions
+- Judge only what the statements actually say; do not assume extra facts
 
 Respond with ONLY valid JSON, no markdown, no explanation:
 {{"is_contradiction": true or false, "confidence": 0.0 to 1.0, "reason": "one sentence", "severity": "low" or "medium" or "high"}}"""
 
-# If neither fact contains one of these, the pair is very unlikely to be a
-# contradiction, so we skip the LLM call.
+# Words that often show up in contradictory statements. These only set the
+# ORDER in which candidate pairs are checked when there are more than
+# max_pairs. They don't filter: a hard keyword gate missed real
+# contradictions worded differently ("allergic to moonpetal" vs "wore a
+# moonpetal crown", "died" vs "greeted the recruits").
 CONTRADICTION_SIGNALS = [
     "never", "always", "cannot", "can't", "impossible",
     "terrified", "afraid", "fear", "only", "first", "last",
@@ -31,13 +42,19 @@ CONTRADICTION_SIGNALS = [
 ]
 
 
+def _entity_names(fact: Dict) -> Dict[str, str]:
+    """The entities a fact mentions, from its ChromaDB metadata: lowercased name -> original."""
+    names = fact.get("entities") or [fact.get("source_entity", ""), fact.get("target_entity", "")]
+    return {e.strip().lower(): e.strip() for e in names if e and e.strip()}
+
+
 def _entities(fact: Dict) -> set:
-    """The entities a fact is about, from the metadata stored alongside it in ChromaDB."""
-    return {
-        e.strip().lower()
-        for e in (fact.get("source_entity", ""), fact.get("target_entity", ""))
-        if e and e.strip()
-    }
+    return set(_entity_names(fact))
+
+
+def shared_entities(fact_a: Dict, fact_b: Dict) -> List[str]:
+    a, b = _entity_names(fact_a), _entity_names(fact_b)
+    return [a[k] for k in a if k in b]
 
 
 def same_entity_check(fact_a: Dict, fact_b: Dict) -> bool:
@@ -48,7 +65,7 @@ def same_entity_check(fact_a: Dict, fact_b: Dict) -> bool:
 def rule_based_prefilter(fact_a: Dict, fact_b: Dict) -> bool:
     """
     Fast check before calling the LLM. Returns True if the pair is worth
-    checking. Removes obviously unrelated pairs without any API call.
+    checking. Removes pairs that can't contradict, without any API call.
     """
     text_a = fact_a["fact"].lower()
     text_b = fact_b["fact"].lower()
@@ -62,18 +79,27 @@ def rule_based_prefilter(fact_a: Dict, fact_b: Dict) -> bool:
     if fact_a.get("sentence") and fact_a.get("sentence") == fact_b.get("sentence"):
         return False
 
-    if not same_entity_check(fact_a, fact_b):
-        return False
-
-    return any(w in text_a or w in text_b for w in CONTRADICTION_SIGNALS)
+    return same_entity_check(fact_a, fact_b)
 
 
-def check_contradiction_sync(fact_a: str, fact_b: str) -> Dict:
-    """Single LLM contradiction check. Raises LLMError if the call fails."""
+def has_signal(text_a: str, text_b: str) -> bool:
+    text = (text_a + " " + text_b).lower()
+    return any(w in text for w in CONTRADICTION_SIGNALS)
+
+
+def check_contradiction_sync(sentence_a: str, sentence_b: str, shared: str) -> Dict:
+    """
+    Single LLM contradiction check on the original sentences. Raises LLMError
+    if the call fails. We send sentences, not fact strings: the relation labels
+    in a fact are rule-generated and can misstate the text. For example, "knows
+    nothing of the South" becomes "ASSOCIATED_WITH South", which led the LLM
+    to flag contradictions the story doesn't contain.
+    """
     result = chat_json(
-        CONTRADICTION_PROMPT.format(fact_a=fact_a, fact_b=fact_b),
+        CONTRADICTION_PROMPT.format(sentence_a=sentence_a, sentence_b=sentence_b, shared=shared),
         max_tokens=150,
-        temperature=0.1
+        temperature=0.1,
+        model=CLASSIFIER_MODEL
     )
     return {
         "is_contradiction": bool(result.get("is_contradiction", False)),
@@ -83,16 +109,17 @@ def check_contradiction_sync(fact_a: str, fact_b: str) -> Dict:
     }
 
 
-async def check_pair_async(pair: Dict) -> Dict:
+async def check_pair_async(pair: Dict, limit: asyncio.Semaphore) -> Dict:
     """
     Runs one LLM check in a worker thread so checks happen in parallel.
     Returns {"contradiction": dict or None, "error": str or None}.
     """
     loop = asyncio.get_running_loop()
     try:
-        result = await loop.run_in_executor(
-            None, check_contradiction_sync, pair["fact_a"], pair["fact_b"]
-        )
+        async with limit:
+            result = await loop.run_in_executor(
+                None, check_contradiction_sync, pair["sentence_a"], pair["sentence_b"], pair["shared"]
+            )
     except LLMError as e:
         return {"contradiction": None, "error": str(e)}
 
@@ -134,7 +161,7 @@ async def find_contradictions_async(
     new_facts: List[Dict],
     similarity_threshold: float = 0.35,
     confidence_threshold: float = 0.85,
-    top_k: int = 3,
+    top_k: int = 4,
     max_pairs: int = 20
 ) -> Dict:
     """
@@ -143,9 +170,10 @@ async def find_contradictions_async(
     2. Rule-based pre-filter     — skip obviously unrelated pairs
     3. Parallel LLM checks       — only on pairs that passed both filters
 
-    Returns {"contradictions": [...], "pairs_checked": int, "errors": [str]}.
+    Returns {"contradictions": [...], "pairs_checked": int,
+             "pairs_skipped": int (candidates over the max_pairs cap), "errors": [str]}.
     """
-    pairs_to_check = []
+    candidates = []
     seen_pairs = set()
 
     # ── Stage 1: Vector similarity filter ─────────────────────────────────
@@ -160,7 +188,10 @@ async def find_contradictions_async(
             if similar["similarity"] < similarity_threshold:
                 continue
 
-            pair_key = frozenset((new_fact_text, similar["fact"]))
+            # one LLM call per sentence pair: several facts can come from the
+            # same sentence, and the LLM only ever sees the sentences
+            pair_key = frozenset((new_fact.get("sentence", new_fact_text),
+                                  similar.get("sentence", similar["fact"])))
             if pair_key in seen_pairs:
                 continue
             seen_pairs.add(pair_key)
@@ -169,29 +200,35 @@ async def find_contradictions_async(
             if not rule_based_prefilter(new_fact, similar):
                 continue
 
-            pairs_to_check.append({
+            candidates.append({
                 "fact_a":               new_fact_text,
                 "fact_b":               similar["fact"],
                 "similarity":           similar["similarity"],
                 "sentence_a":           new_fact.get("sentence", ""),
                 "sentence_b":           similar.get("sentence", ""),
-                "confidence_threshold": confidence_threshold
+                "shared":               ", ".join(shared_entities(new_fact, similar)),
+                "confidence_threshold": confidence_threshold,
+                "signal":               has_signal(new_fact.get("sentence", ""),
+                                                   similar.get("sentence", ""))
             })
 
-            if len(pairs_to_check) >= max_pairs:
-                break
-        if len(pairs_to_check) >= max_pairs:
-            break
+    if not candidates:
+        return {"contradictions": [], "pairs_checked": 0, "pairs_skipped": 0, "errors": []}
 
-    if not pairs_to_check:
-        return {"contradictions": [], "pairs_checked": 0, "errors": []}
+    # hard cap on LLM calls per request: most promising pairs first
+    candidates.sort(key=lambda p: (p["signal"], p["similarity"]), reverse=True)
+    pairs_to_check = candidates[:max_pairs]
+    pairs_skipped = len(candidates) - len(pairs_to_check)
 
     # ── Stage 3: Parallel LLM checks ──────────────────────────────────────
-    results = await asyncio.gather(*(check_pair_async(p) for p in pairs_to_check))
+    # parallel, but capped so a burst doesn't blow through the rate limit
+    limit = asyncio.Semaphore(MAX_CONCURRENT_CALLS)
+    results = await asyncio.gather(*(check_pair_async(p, limit) for p in pairs_to_check))
 
     return {
         "contradictions": deduplicate([r["contradiction"] for r in results if r["contradiction"]]),
         "pairs_checked":  len(pairs_to_check),
+        "pairs_skipped":  pairs_skipped,
         "errors":         [r["error"] for r in results if r["error"]]
     }
 
@@ -201,7 +238,7 @@ def find_contradictions(
     new_facts: List[Dict],
     similarity_threshold: float = 0.35,
     confidence_threshold: float = 0.85,
-    top_k: int = 3,
+    top_k: int = 4,
     max_pairs: int = 20
 ) -> Dict:
     """Sync wrapper for non-async callers. See find_contradictions_async."""

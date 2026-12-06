@@ -4,13 +4,14 @@ from services.llm import LLMError, chat_json
 
 RECOMMENDATION_PROMPT = """You are a story consistency coach helping a writer resolve a plot contradiction.
 
-Fact A: {fact_a}
-Fact B: {fact_b}
-Why these contradict: {reason}
+These two sentences from the writer's story contradict each other:
+Sentence A: {sentence_a}
+Sentence B: {sentence_b}
+Why they contradict: {reason}
 {style_context}
 
 Give the writer two things:
-1. A concrete fix suggestion — which fact should change, or how to reconcile both
+1. A concrete fix suggestion — which sentence to rewrite and how, or how to reconcile both. Refer to the story text, not to "Fact A" or "Sentence B"
 2. A plot direction — a way to write forward from here that resolves the contradiction naturally in the story
 
 {style_instruction}
@@ -35,8 +36,8 @@ def _build_style_context(style_profile: Optional[Dict]) -> tuple:
 
 
 def generate_recommendation(
-    fact_a: str,
-    fact_b: str,
+    sentence_a: str,
+    sentence_b: str,
     reason: str,
     style_profile: Optional[Dict] = None
 ) -> Dict:
@@ -52,8 +53,8 @@ def generate_recommendation(
     style_context, style_instruction = _build_style_context(style_profile)
 
     prompt = RECOMMENDATION_PROMPT.format(
-        fact_a=fact_a,
-        fact_b=fact_b,
+        sentence_a=sentence_a,
+        sentence_b=sentence_b,
         reason=reason,
         style_context=style_context,
         style_instruction=style_instruction

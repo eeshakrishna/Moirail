@@ -1,7 +1,7 @@
 import networkx as nx
-from typing import List, Dict
+from typing import List, Dict, Optional
 from models.schemas import Entity
-from services.nlp import nlp  # shared model, includes the newline sentence splitter
+from services.nlp import Sentence, split_sentences
 
 # Entity pairs worth connecting — skip noise like DATE + CARDINAL
 MEANINGFUL_PAIRS = {
@@ -47,25 +47,39 @@ def get_relation_type(label1: str, label2: str, sentence: str) -> str:
 
     return "CO_OCCURS"
 
-def extract_relationships(text: str, entities: List[Entity]) -> List[Dict]:
+# Entity types a sentence can be "about". A sentence mentioning one of these
+# but producing no relationship pair still says something checkable
+# ("Arya Stark is terrified of water"), so it becomes a statement fact.
+# Includes the custom labels planned for the fine-tuned model (Session 8).
+SUBJECT_LABELS = {
+    "PERSON", "GPE", "LOC", "ORG", "FAC", "NORP",
+    "CREATURE", "FACTION", "ARTIFACT",
+}
+
+
+def _entities_in(sentence: Sentence, entities: List[Entity]) -> List[Entity]:
+    start, end, _ = sentence
+    return [e for e in entities if e.start >= start and e.end <= end]
+
+
+def extract_relationships(
+    text: str,
+    entities: List[Entity],
+    sentences: Optional[List[Sentence]] = None
+) -> List[Dict]:
     """
     Split text into sentences, find entity pairs per sentence,
     infer relationship type, return list of relationship dicts.
+    Pass sentences from nlp.analyze() to avoid parsing the text again.
     """
-    doc = nlp(text)
-    relationships = []
+    if sentences is None:
+        sentences = split_sentences(text)
+
     seen_pairs = {}  # track weight (frequency) of each pair
 
-    for sent in doc.sents:
-        sent_text = sent.text
-        sent_start = sent.start_char
-        sent_end = sent.end_char
-
-        # find entities in this sentence
-        sent_entities = [
-            e for e in entities
-            if e.start >= sent_start and e.end <= sent_end
-        ]
+    for sentence in sentences:
+        sent_text = sentence[2]
+        sent_entities = _entities_in(sentence, entities)
 
         # build pairs from entities in same sentence
         for i in range(len(sent_entities)):
@@ -77,9 +91,7 @@ def extract_relationships(text: str, entities: List[Entity]) -> List[Dict]:
                 pair_labels = tuple(sorted([e1.label, e2.label]))
 
                 # skip low-signal pairs
-                if pair_labels not in MEANINGFUL_PAIRS and \
-                   (e1.label, e2.label) not in MEANINGFUL_PAIRS and \
-                   (e2.label, e1.label) not in MEANINGFUL_PAIRS:
+                if pair_labels not in MEANINGFUL_PAIRS and                    (e1.label, e2.label) not in MEANINGFUL_PAIRS and                    (e2.label, e1.label) not in MEANINGFUL_PAIRS:
                     continue
 
                 relation = get_relation_type(e1.label, e2.label, sent_text)
@@ -99,6 +111,37 @@ def extract_relationships(text: str, entities: List[Entity]) -> List[Dict]:
                     }
 
     return list(seen_pairs.values())
+
+
+def extract_statements(
+    entities: List[Entity],
+    sentences: List[Sentence],
+    relationships: List[Dict]
+) -> List[Dict]:
+    """
+    Facts for sentences that mention a subject entity but produced no
+    relationship pair. Without these, a sentence with a single entity, like
+    "Arya Stark is terrified of water and cannot swim", never becomes a
+    fact, so it can't be searched or checked for contradictions.
+    """
+    covered = {r["sentence"] for r in relationships}
+    statements = []
+    for sentence in sentences:
+        sent_text = sentence[2].strip()
+        if not sent_text or sent_text in covered:
+            continue
+        subjects = []
+        for e in _entities_in(sentence, entities):
+            if e.label in SUBJECT_LABELS and e.text not in [s.text for s in subjects]:
+                subjects.append(e)
+        if subjects:
+            statements.append({
+                "entities": [e.text for e in subjects],
+                "labels": [e.label for e in subjects],
+                "sentence": sent_text
+            })
+    return statements
+
 
 def build_networkx_graph(entities: List[Entity], relationships: List[Dict]) -> Dict:
     """

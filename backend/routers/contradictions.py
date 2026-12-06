@@ -46,6 +46,7 @@ def get_contradictions(
             story_id=story_id,
             facts_checked=0,
             pairs_checked=0,
+            pairs_skipped=0,
             llm_errors=0,
             contradictions=[],
             contradiction_count=0,
@@ -71,8 +72,8 @@ def get_contradictions(
     enriched = []
     for c in result["contradictions"]:
         rec = generate_recommendation(
-            fact_a=c["fact_a"],
-            fact_b=c["fact_b"],
+            sentence_a=c["sentence_a"],
+            sentence_b=c["sentence_b"],
             reason=c["reason"],
             style_profile=style_profile
         )
@@ -87,6 +88,7 @@ def get_contradictions(
         story_id=story_id,
         facts_checked=len(all_facts),
         pairs_checked=result["pairs_checked"],
+        pairs_skipped=result["pairs_skipped"],
         llm_errors=len(result["errors"]),
         contradictions=enriched,
         contradiction_count=len(enriched),

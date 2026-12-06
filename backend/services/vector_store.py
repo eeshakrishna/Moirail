@@ -1,7 +1,7 @@
 import chromadb
 from chromadb.config import Settings
 from sentence_transformers import SentenceTransformer
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 import os
 
 # Load embedding model once at startup
@@ -38,44 +38,69 @@ def build_fact_text(entity: str, relation: str, target: str, sentence: str) -> s
     """
     return f"{entity} {relation} {target}. Context: {sentence}"
 
+# Metadata values must be scalars in ChromaDB, so entity lists are joined.
+ENTITY_SEP = "|"
+
+
 def embed_story_facts(
     story_id: int,
-    relationships: List[Dict]
+    relationships: List[Dict],
+    statements: Optional[List[Dict]] = None
 ) -> int:
     """
-    Embed all relationship facts for a story into ChromaDB.
+    Embed all facts for a story into ChromaDB. Facts come in two kinds:
+    - relationship facts: an entity pair from one sentence ("X REL Y. Context: ...")
+    - statement facts: a sentence about one entity that gave no pair
+      (graph_builder.extract_statements); the fact text is the sentence itself
     Called after graph construction in the upload pipeline.
     Returns the number of facts embedded.
     """
     collection = get_or_create_collection(story_id)
+    statements = statements or []
 
-    if not relationships:
-        return 0
-
-    # build fact strings
     fact_texts = []
     fact_ids   = []
     metadatas  = []
 
     for i, rel in enumerate(relationships):
-        fact_text = build_fact_text(
+        fact_texts.append(build_fact_text(
             rel["source_entity"],
             rel["relation_type"],
             rel["target_entity"],
             rel["sentence"]
-        )
-        fact_texts.append(fact_text)
+        ))
         fact_ids.append(f"story_{story_id}_fact_{i}")
         metadatas.append({
             "story_id":      str(story_id),
+            "kind":          "relationship",
             "source_entity": rel["source_entity"],
             "source_label":  rel["source_label"],
             "target_entity": rel["target_entity"],
             "target_label":  rel["target_label"],
             "relation_type": rel["relation_type"],
+            "entities":      ENTITY_SEP.join([rel["source_entity"], rel["target_entity"]]),
             "sentence":      rel["sentence"],
             "weight":        str(rel.get("weight", 1.0))
         })
+
+    for i, st in enumerate(statements):
+        fact_texts.append(st["sentence"])
+        fact_ids.append(f"story_{story_id}_stmt_{i}")
+        metadatas.append({
+            "story_id":      str(story_id),
+            "kind":          "statement",
+            "source_entity": st["entities"][0],
+            "source_label":  st["labels"][0],
+            "target_entity": "",
+            "target_label":  "",
+            "relation_type": "STATEMENT",
+            "entities":      ENTITY_SEP.join(st["entities"]),
+            "sentence":      st["sentence"],
+            "weight":        "1.0"
+        })
+
+    if not fact_texts:
+        return 0
 
     # embed all facts in one batch — much faster than one by one
     embeddings = embedder.encode(fact_texts).tolist()
@@ -90,6 +115,7 @@ def embed_story_facts(
 
     return len(fact_texts)
 
+
 def search_story_facts(
     story_id: int,
     query: str,
@@ -101,11 +127,9 @@ def search_story_facts(
     """
     collection = get_or_create_collection(story_id)
 
-    # check collection isn't empty
     if collection.count() == 0:
         return []
 
-    # embed the query using the same model
     query_embedding = embedder.encode([query]).tolist()
 
     results = collection.query(
@@ -114,20 +138,25 @@ def search_story_facts(
         include=["documents", "metadatas", "distances"]
     )
 
-    # format results
     facts = []
     for i in range(len(results["ids"][0])):
+        meta = results["metadatas"][0][i]
+        entities = meta.get("entities") or ENTITY_SEP.join(
+            e for e in (meta["source_entity"], meta["target_entity"]) if e
+        )
         facts.append({
             "fact":          results["documents"][0][i],
-            "source_entity": results["metadatas"][0][i]["source_entity"],
-            "relation_type": results["metadatas"][0][i]["relation_type"],
-            "target_entity": results["metadatas"][0][i]["target_entity"],
-            "sentence":      results["metadatas"][0][i]["sentence"],
-            "similarity":    round(1 - results["distances"][0][i], 3)
+            "source_entity": meta["source_entity"],
+            "relation_type": meta["relation_type"],
+            "target_entity": meta["target_entity"],
+            "entities":      [e for e in entities.split(ENTITY_SEP) if e],
+            "sentence":      meta["sentence"],
             # distance is cosine distance, similarity = 1 - distance
+            "similarity":    round(1 - results["distances"][0][i], 3)
         })
 
     return facts
+
 
 def delete_story_facts(story_id: int):
     """

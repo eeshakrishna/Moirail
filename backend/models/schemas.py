@@ -97,6 +97,7 @@ class ContradictionResponse(BaseModel):
     story_id: int
     facts_checked: int
     pairs_checked: int          # pairs that reached the LLM (stage 3)
+    pairs_skipped: int          # candidate pairs not checked because of the per-request LLM call cap
     llm_errors: int             # how many of those LLM checks failed
     contradictions: List[Contradiction]
     contradiction_count: int
