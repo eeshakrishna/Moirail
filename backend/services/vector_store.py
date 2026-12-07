@@ -10,8 +10,9 @@ import os
 embedder = SentenceTransformer("all-MiniLM-L6-v2")
 
 # ChromaDB client — persists to disk so embeddings survive restarts
+# CHROMA_PATH lets tests point at a throwaway directory.
 chroma_client = chromadb.PersistentClient(
-    path="./chroma_db",  # stored in backend/chroma_db/
+    path=os.getenv("CHROMA_PATH", "./chroma_db"),  # default: backend/chroma_db/
 )
 
 def get_or_create_collection(story_id: int):

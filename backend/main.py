@@ -1,12 +1,10 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from models.database import Base, engine
-from models import orm  # noqa: F401  (registers ORM models on Base before create_all)
 from routers import upload, stories, graph, search, contradictions, style
 
-# only creates tables that don't exist yet: safe, won't touch existing data
-Base.metadata.create_all(bind=engine)
+# The schema is managed by Alembic: run `alembic upgrade head` from backend/
+# before starting the server (and after pulling changes to models/orm.py).
 
 app = FastAPI(
     title="Moirail API",

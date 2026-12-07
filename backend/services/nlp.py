@@ -20,6 +20,10 @@ def newline_sentencizer(doc):
     for i, token in enumerate(doc[:-1]):
         if token.is_space and "\n" in token.text:
             doc[i + 1].is_sent_start = True
+            # keep the newline itself attached to the sentence before it,
+            # otherwise the parser may make it an empty sentence of its own
+            if i > 0:
+                token.is_sent_start = False
     return doc
 
 
