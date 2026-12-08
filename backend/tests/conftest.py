@@ -12,7 +12,6 @@ to your real data.
 
 Run from backend/:  python -m pytest
 """
-import json
 import os
 import sys
 import tempfile
@@ -22,12 +21,11 @@ from dotenv import load_dotenv
 from sqlalchemy.engine import make_url
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FIXTURES_DIR = os.path.join(BACKEND_DIR, "tests", "fixtures")
 sys.path.insert(0, BACKEND_DIR)
 load_dotenv(os.path.join(BACKEND_DIR, ".env"))
 
 _url = make_url(os.environ.get("TEST_DATABASE_URL") or os.environ["DATABASE_URL"])
-if not os.environ.get("TEST_DATABASE_URL"):
+if not os.environ.get("TEST_DATABASE_URL") and not _url.database.endswith("_test"):
     _url = _url.set(database=f"{_url.database}_test")
 if "test" not in (_url.database or ""):
     raise RuntimeError(f"Refusing to run tests against non-test database {_url.database!r}")
@@ -124,16 +122,3 @@ def app_client(migrated_db):
 @pytest.fixture
 def client(app_client, db, fake_llm):
     return app_client
-
-
-def fixture_text(name):
-    with open(os.path.join(FIXTURES_DIR, name), encoding="utf-8") as f:
-        return f.read()
-
-
-def upload_file(client, url, name, **form):
-    return client.post(url, files={"file": (name, fixture_text(name).encode(), "text/plain")}, data=form)
-
-
-def pretty(obj):
-    return json.dumps(obj, indent=2)

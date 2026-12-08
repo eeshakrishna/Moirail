@@ -1,9 +1,10 @@
 import asyncio
 import os
-from typing import Dict, List
+import hashlib
+from typing import Dict, List, Optional
 
 from services.llm import MAX_CONCURRENT_CALLS, LLMError, chat_json
-from services.vector_store import search_story_facts
+from services.vector_store import get_all_facts, nearest_facts
 
 # The contradiction check is the core classifier, so it runs on the larger
 # model. On the fixtures (scripts/eval_contradictions.py) gpt-oss-20b scored
@@ -109,139 +110,97 @@ def check_contradiction_sync(sentence_a: str, sentence_b: str, shared: str) -> D
     }
 
 
-async def check_pair_async(pair: Dict, limit: asyncio.Semaphore) -> Dict:
+def pair_key(fact_a: Dict, fact_b: Dict) -> str:
     """
-    Runs one LLM check in a worker thread so checks happen in parallel.
-    Returns {"contradiction": dict or None, "error": str or None}.
+    Stable id for a sentence pair, independent of order. The LLM only ever
+    sees the two sentences, so every fact pair drawn from the same two
+    sentences is the same check. That makes this the unit we store and
+    never repeat. The chapter id is included so a replaced chapter (new id)
+    gets checked again.
     """
+    parts = sorted(f"{f.get('chapter_id')}{f.get('sentence', '')}" for f in (fact_a, fact_b))
+    return hashlib.sha1("".join(parts).encode("utf-8")).hexdigest()
+
+
+def find_candidates(
+    story_id: int,
+    chapter_number: Optional[int] = None,
+    similarity_threshold: float = 0.35,
+    top_k: int = 4,
+) -> List[Dict]:
+    """
+    Stages 1 and 2 over EVERY fact in the story. Returns candidate sentence
+    pairs, most promising first (pairs with signal words, then by similarity).
+
+    chapter_number limits the check to "this chapter against itself and
+    everything before it" (Session 9): only pairs with at least one sentence
+    in that chapter, and none from later chapters. Neighbours are searched
+    FROM every fact in chapters <= N, not just from chapter N: nearest-
+    neighbour isn't symmetric, so an earlier sentence can have a new one
+    among its nearest matches without the reverse being true.
+    """
+    facts = get_all_facts(story_id, with_embeddings=True)
+    sources = [f for f in facts if chapter_number is None or f["chapter_number"] <= chapter_number]
+
+    # ── Stage 1: vector similarity (one batched query) ────────────────────
+    neighbours = nearest_facts(
+        story_id, [f["embedding"] for f in sources], n_results=top_k + 1,
+        max_chapter_number=chapter_number
+    )
+
+    candidates: Dict[str, Dict] = {}
+    for fact, similar_facts in zip(sources, neighbours):
+        for similar in similar_facts:
+            if similar["id"] == fact["id"] or similar["similarity"] < similarity_threshold:
+                continue
+            # ── Stage 2: rule-based pre-filter ────────────────────────────
+            if not rule_based_prefilter(fact, similar):
+                continue
+            if chapter_number is not None and chapter_number not in (
+                    fact["chapter_number"], similar["chapter_number"]):
+                continue
+            key = pair_key(fact, similar)
+            if key in candidates and candidates[key]["similarity"] >= similar["similarity"]:
+                continue
+            # order the pair by chapter so "A" is the earlier one
+            a, b = sorted((fact, similar), key=lambda f: (f["chapter_number"] or 0, f["sentence"]))
+            candidates[key] = {
+                "pair_key":         key,
+                "fact_a":           a["fact"],
+                "fact_b":           b["fact"],
+                "sentence_a":       a["sentence"],
+                "sentence_b":       b["sentence"],
+                "chapter_a_id":     a["chapter_id"],
+                "chapter_b_id":     b["chapter_id"],
+                "chapter_a_number": a["chapter_number"],
+                "chapter_b_number": b["chapter_number"],
+                "shared":           ", ".join(shared_entities(fact, similar)),
+                "similarity":       similar["similarity"],
+                "signal":           has_signal(a["sentence"], b["sentence"]),
+            }
+
+    return sorted(candidates.values(), key=lambda p: (p["signal"], p["similarity"]), reverse=True)
+
+
+async def _check_one(pair: Dict, limit: asyncio.Semaphore) -> Dict:
     loop = asyncio.get_running_loop()
     try:
         async with limit:
             result = await loop.run_in_executor(
                 None, check_contradiction_sync, pair["sentence_a"], pair["sentence_b"], pair["shared"]
             )
+        return {"pair": pair, "result": result, "error": None}
     except LLMError as e:
-        return {"contradiction": None, "error": str(e)}
-
-    if result["is_contradiction"] and result["confidence"] >= pair["confidence_threshold"]:
-        return {
-            "contradiction": {
-                "fact_a":     pair["fact_a"],
-                "fact_b":     pair["fact_b"],
-                "confidence": result["confidence"],
-                "reason":     result["reason"],
-                "severity":   result["severity"],
-                "similarity": pair["similarity"],
-                "sentence_a": pair["sentence_a"],
-                "sentence_b": pair["sentence_b"]
-            },
-            "error": None
-        }
-    return {"contradiction": None, "error": None}
+        return {"pair": pair, "result": None, "error": str(e)}
 
 
-def deduplicate(contradictions: List[Dict]) -> List[Dict]:
+def check_pairs(pairs: List[Dict]) -> List[Dict]:
     """
-    One contradiction per pair of source sentences, keeping the highest
-    confidence. A single sentence often produces several facts. For example,
-    "Jon Snow has never left the Wall and knows nothing of the South" gives
-    Jon/Wall and Jon/South. Without this, one real contradiction would show
-    up once for every fact taken from those sentences.
+    Stage 3: LLM checks in parallel, at most MAX_CONCURRENT_CALLS at once so a
+    burst doesn't blow through the rate limit. Returns one
+    {"pair", "result" (or None), "error" (or None)} per pair, in order.
     """
-    best: Dict[frozenset, Dict] = {}
-    for c in contradictions:
-        key = frozenset((c["sentence_a"], c["sentence_b"]))
-        if key not in best or c["confidence"] > best[key]["confidence"]:
-            best[key] = c
-    return sorted(best.values(), key=lambda x: x["confidence"], reverse=True)
-
-
-async def find_contradictions_async(
-    story_id: int,
-    new_facts: List[Dict],
-    similarity_threshold: float = 0.35,
-    confidence_threshold: float = 0.85,
-    top_k: int = 4,
-    max_pairs: int = 20
-) -> Dict:
-    """
-    Three-stage pipeline:
-    1. Vector similarity filter  — only check similar facts
-    2. Rule-based pre-filter     — skip obviously unrelated pairs
-    3. Parallel LLM checks       — only on pairs that passed both filters
-
-    Returns {"contradictions": [...], "pairs_checked": int,
-             "pairs_skipped": int (candidates over the max_pairs cap), "errors": [str]}.
-    """
-    candidates = []
-    seen_pairs = set()
-
-    # ── Stage 1: Vector similarity filter ─────────────────────────────────
-    for new_fact in new_facts:
-        new_fact_text = new_fact.get("fact", "")
-        if not new_fact_text:
-            continue
-
-        for similar in search_story_facts(story_id, new_fact_text, n_results=top_k + 1):
-            if similar["fact"] == new_fact_text:
-                continue
-            if similar["similarity"] < similarity_threshold:
-                continue
-
-            # one LLM call per sentence pair: several facts can come from the
-            # same sentence, and the LLM only ever sees the sentences
-            pair_key = frozenset((new_fact.get("sentence", new_fact_text),
-                                  similar.get("sentence", similar["fact"])))
-            if pair_key in seen_pairs:
-                continue
-            seen_pairs.add(pair_key)
-
-            # ── Stage 2: Rule-based pre-filter ────────────────────────────
-            if not rule_based_prefilter(new_fact, similar):
-                continue
-
-            candidates.append({
-                "fact_a":               new_fact_text,
-                "fact_b":               similar["fact"],
-                "similarity":           similar["similarity"],
-                "sentence_a":           new_fact.get("sentence", ""),
-                "sentence_b":           similar.get("sentence", ""),
-                "shared":               ", ".join(shared_entities(new_fact, similar)),
-                "confidence_threshold": confidence_threshold,
-                "signal":               has_signal(new_fact.get("sentence", ""),
-                                                   similar.get("sentence", ""))
-            })
-
-    if not candidates:
-        return {"contradictions": [], "pairs_checked": 0, "pairs_skipped": 0, "errors": []}
-
-    # hard cap on LLM calls per request: most promising pairs first
-    candidates.sort(key=lambda p: (p["signal"], p["similarity"]), reverse=True)
-    pairs_to_check = candidates[:max_pairs]
-    pairs_skipped = len(candidates) - len(pairs_to_check)
-
-    # ── Stage 3: Parallel LLM checks ──────────────────────────────────────
-    # parallel, but capped so a burst doesn't blow through the rate limit
-    limit = asyncio.Semaphore(MAX_CONCURRENT_CALLS)
-    results = await asyncio.gather(*(check_pair_async(p, limit) for p in pairs_to_check))
-
-    return {
-        "contradictions": deduplicate([r["contradiction"] for r in results if r["contradiction"]]),
-        "pairs_checked":  len(pairs_to_check),
-        "pairs_skipped":  pairs_skipped,
-        "errors":         [r["error"] for r in results if r["error"]]
-    }
-
-
-def find_contradictions(
-    story_id: int,
-    new_facts: List[Dict],
-    similarity_threshold: float = 0.35,
-    confidence_threshold: float = 0.85,
-    top_k: int = 4,
-    max_pairs: int = 20
-) -> Dict:
-    """Sync wrapper for non-async callers. See find_contradictions_async."""
-    return asyncio.run(find_contradictions_async(
-        story_id, new_facts, similarity_threshold, confidence_threshold, top_k, max_pairs
-    ))
+    async def run():
+        limit = asyncio.Semaphore(MAX_CONCURRENT_CALLS)
+        return await asyncio.gather(*(_check_one(p, limit) for p in pairs))
+    return asyncio.run(run()) if pairs else []

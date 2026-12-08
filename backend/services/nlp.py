@@ -38,6 +38,33 @@ nlp.add_pipe("newline_sentencizer", before="parser")
 Sentence = Tuple[int, int, str]
 
 
+SENTENCE_END = tuple('.!?…"\'”’)]:;')
+
+
+def merge_fragments(text: str, sentences: List[Sentence]) -> List[Sentence]:
+    """
+    Repairs parser splits in the middle of a line. The parser sometimes cuts
+    "Last spring, Liora led a raid..." into "Last" + "spring, Liora...". A
+    piece that has no closing punctuation and doesn't end at a line break
+    isn't a real sentence, so it's joined to the next one. (spaCy won't let
+    boundaries change after parsing, so this works on the character spans.)
+    """
+    merged: List[Sentence] = []
+    pending_start = None
+    for i, (start, end, _) in enumerate(sentences):
+        if pending_start is not None:
+            start = pending_start
+            pending_start = None
+        piece = text[start:end]
+        is_last = i == len(sentences) - 1
+        if not is_last and "\n" not in piece and not piece.rstrip().endswith(SENTENCE_END):
+            pending_start = start
+            continue
+        if piece.strip():  # skip whitespace-only "sentences"
+            merged.append((start, end, piece))
+    return merged
+
+
 def analyze(text: str) -> Tuple[List[Entity], List[Sentence]]:
     """Runs the pipeline once and returns entities and sentence boundaries."""
     doc = nlp(text)
@@ -45,7 +72,7 @@ def analyze(text: str) -> Tuple[List[Entity], List[Sentence]]:
         Entity(text=ent.text, label=ent.label_, start=ent.start_char, end=ent.end_char)
         for ent in doc.ents
     ]
-    sentences = [(s.start_char, s.end_char, s.text) for s in doc.sents]
+    sentences = merge_fragments(text, [(s.start_char, s.end_char, s.text) for s in doc.sents])
     return entities, sentences
 
 

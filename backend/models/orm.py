@@ -1,24 +1,53 @@
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, Float
+from sqlalchemy import (
+    Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+)
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from models.database import Base
 
+# Contradiction.status values (Session 10)
+CONTRADICTION_STATUSES = ("detected", "confirmed", "resolved", "ignored")
+# Contradiction.suggestion_status values (Session 7 Part B: accept / reject)
+SUGGESTION_STATUSES = ("pending", "accepted", "rejected")
+
+
+def _cascade():
+    return dict(cascade="all, delete", passive_deletes=True)
+
 
 class Story(Base):
+    """A book or story world. Its text lives in chapters."""
     __tablename__ = "stories"
 
     id = Column(Integer, primary_key=True, index=True)
-    filename = Column(String, nullable=False)
+    title = Column(String, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    chapters = relationship("Chapter", back_populates="story", order_by="Chapter.number", **_cascade())
+    entities = relationship("Entity", back_populates="story", **_cascade())
+    relationships = relationship("EntityRelationship", back_populates="story", **_cascade())
+    contradictions = relationship("Contradiction", back_populates="story", **_cascade())
+    style_profile = relationship("StyleProfile", back_populates="story", uselist=False, **_cascade())
+
+
+class Chapter(Base):
+    """One uploaded chapter. Numbers are unique within a story."""
+    __tablename__ = "chapters"
+    __table_args__ = (UniqueConstraint("story_id", "number", name="uq_chapters_story_number"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    story_id = Column(Integer, ForeignKey("stories.id", ondelete="CASCADE"), nullable=False, index=True)
+    number = Column(Integer, nullable=False)
+    title = Column(String)
+    filename = Column(String)
     raw_text = Column(Text, nullable=False)
-    word_count = Column(Integer)
+    word_count = Column(Integer, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
-    entities = relationship("Entity", back_populates="story", cascade="all, delete", passive_deletes=True)
-    relationships = relationship("EntityRelationship", back_populates="story", cascade="all, delete", passive_deletes=True)
-    style_profile = relationship(
-        "StyleProfile", back_populates="story", cascade="all, delete", uselist=False,
-        passive_deletes=True
-    )
+    story = relationship("Story", back_populates="chapters")
+    entities = relationship("Entity", back_populates="chapter", **_cascade())
+    relationships = relationship("EntityRelationship", back_populates="chapter", **_cascade())
 
 
 class Entity(Base):
@@ -26,13 +55,15 @@ class Entity(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     story_id = Column(Integer, ForeignKey("stories.id", ondelete="CASCADE"), nullable=False)
+    chapter_id = Column(Integer, ForeignKey("chapters.id", ondelete="CASCADE"), nullable=False, index=True)
     text = Column(String, nullable=False)
     label = Column(String, nullable=False)
-    start = Column(Integer)
+    start = Column(Integer)   # character offsets within the chapter text
     end = Column(Integer)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     story = relationship("Story", back_populates="entities")
+    chapter = relationship("Chapter", back_populates="entities")
 
 
 class EntityRelationship(Base):
@@ -40,6 +71,7 @@ class EntityRelationship(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     story_id = Column(Integer, ForeignKey("stories.id", ondelete="CASCADE"), nullable=False)
+    chapter_id = Column(Integer, ForeignKey("chapters.id", ondelete="CASCADE"), nullable=False, index=True)
     source_entity = Column(String, nullable=False)
     source_label = Column(String, nullable=False)
     target_entity = Column(String, nullable=False)
@@ -50,13 +82,69 @@ class EntityRelationship(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     story = relationship("Story", back_populates="relationships")
+    chapter = relationship("Chapter", back_populates="relationships")
+
+
+class ContradictionCheck(Base):
+    """
+    Every sentence pair the LLM has judged, positive or not, so the same pair
+    is never sent twice (Session 10). Deleting or replacing either chapter
+    deletes the check, so the new text gets checked again.
+    """
+    __tablename__ = "contradiction_checks"
+    __table_args__ = (UniqueConstraint("story_id", "pair_key", name="uq_checks_story_pair"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    story_id = Column(Integer, ForeignKey("stories.id", ondelete="CASCADE"), nullable=False, index=True)
+    pair_key = Column(String(64), nullable=False)
+    chapter_a_id = Column(Integer, ForeignKey("chapters.id", ondelete="CASCADE"), nullable=False)
+    chapter_b_id = Column(Integer, ForeignKey("chapters.id", ondelete="CASCADE"), nullable=False)
+    is_contradiction = Column(Boolean, nullable=False)
+    confidence = Column(Float)
+    model = Column(String)
+    checked_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class Contradiction(Base):
+    """A detected contradiction, with its review status and Story Coach suggestions."""
+    __tablename__ = "contradictions"
+    __table_args__ = (UniqueConstraint("story_id", "pair_key", name="uq_contradictions_story_pair"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    story_id = Column(Integer, ForeignKey("stories.id", ondelete="CASCADE"), nullable=False, index=True)
+    pair_key = Column(String(64), nullable=False)
+    chapter_a_id = Column(Integer, ForeignKey("chapters.id", ondelete="CASCADE"), nullable=False)
+    chapter_b_id = Column(Integer, ForeignKey("chapters.id", ondelete="CASCADE"), nullable=False)
+    sentence_a = Column(Text, nullable=False)
+    sentence_b = Column(Text, nullable=False)
+    fact_a = Column(Text)
+    fact_b = Column(Text)
+    shared_entities = Column(String)
+    confidence = Column(Float, nullable=False)
+    reason = Column(Text)
+    severity = Column(String)
+    similarity = Column(Float)
+
+    status = Column(String, nullable=False, default="detected", server_default="detected")
+    fix_suggestion = Column(Text)
+    plot_direction = Column(Text)
+    recommendation_error = Column(Text)
+    suggestion_status = Column(String, nullable=False, default="pending", server_default="pending")
+
+    detected_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    resolved_at = Column(DateTime(timezone=True))
+
+    story = relationship("Story", back_populates="contradictions")
+    chapter_a = relationship("Chapter", foreign_keys=[chapter_a_id])
+    chapter_b = relationship("Chapter", foreign_keys=[chapter_b_id])
 
 
 class StyleProfile(Base):
     """
     Session 7 — Story Coach writing style profiler.
 
-    Scoped per-story for now (not per-user) since auth (Session 10)
+    Scoped per-story for now (not per-user) since auth (Session 11)
     doesn't exist yet. One profile per story; re-submitting overwrites it.
     """
     __tablename__ = "style_profiles"
@@ -70,7 +158,6 @@ class StyleProfile(Base):
     character_voice_response = Column(Text, nullable=False)
 
     # LLM-inferred style profile, stored as JSON text
-    # e.g. {"tone": "...", "pacing": "...", "vocabulary": "...", "sentence_style": "...", "themes": [...]}
     style_profile_json = Column(Text, nullable=False)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())

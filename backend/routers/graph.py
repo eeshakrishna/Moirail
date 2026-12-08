@@ -1,72 +1,51 @@
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
+
+from models import orm
 from models.database import get_db
 from models.schemas import GraphResponse
-from models import orm
-from services.graph_builder import extract_relationships, build_networkx_graph
+from routers.common import get_story_or_404
+from services.graph_builder import build_networkx_graph
 from services.nlp import Entity as NLPEntity
 
 router = APIRouter()
 
+
 @router.get("/graph/{story_id}", response_model=GraphResponse)
-def get_story_graph(story_id: int, db: Session = Depends(get_db)):
+def get_story_graph(
+    story_id: int,
+    up_to_chapter: Optional[int] = Query(None, ge=1, description="Only include chapters 1..N"),
+    db: Session = Depends(get_db),
+):
+    """The story's knowledge graph, built from the entities and relationships stored at upload."""
+    get_story_or_404(db, story_id)
 
-    # fetch story
-    story = db.query(orm.Story).filter(orm.Story.id == story_id).first()
-    if not story:
-        raise HTTPException(status_code=404, detail="Story not found")
+    def scoped(query, model):
+        query = query.filter(model.story_id == story_id)
+        if up_to_chapter is not None:
+            query = query.join(orm.Chapter, model.chapter_id == orm.Chapter.id) \
+                         .filter(orm.Chapter.number <= up_to_chapter)
+        return query
 
-    # convert ORM entities to schema entities
     entities = [
-        NLPEntity(
-            text=e.text,
-            label=e.label,
-            start=e.start,
-            end=e.end
-        )
-        for e in story.entities
+        NLPEntity(text=e.text, label=e.label, start=e.start, end=e.end)
+        for e in scoped(db.query(orm.Entity), orm.Entity).all()
     ]
 
-    # check if relationships already exist in DB
-    existing_rels = db.query(orm.EntityRelationship)\
-        .filter(orm.EntityRelationship.story_id == story_id).all()
-
-    if existing_rels:
-        # use cached relationships
-        relationships = [
-            {
-                "source_entity": r.source_entity,
-                "source_label": r.source_label,
-                "target_entity": r.target_entity,
-                "target_label": r.target_label,
-                "relation_type": r.relation_type,
-                "sentence": r.sentence,
-                "weight": r.weight
+    # the same pair can appear in several chapters: merge, adding up weights
+    merged = {}
+    for r in scoped(db.query(orm.EntityRelationship), orm.EntityRelationship).all():
+        key = (r.source_entity.lower(), r.target_entity.lower(), r.relation_type)
+        if key in merged:
+            merged[key]["weight"] += r.weight or 1.0
+        else:
+            merged[key] = {
+                "source_entity": r.source_entity, "source_label": r.source_label,
+                "target_entity": r.target_entity, "target_label": r.target_label,
+                "relation_type": r.relation_type, "sentence": r.sentence or "",
+                "weight": r.weight or 1.0,
             }
-            for r in existing_rels
-        ]
-    else:
-        # build and cache relationships
-        relationships = extract_relationships(story.raw_text, entities)
 
-        for rel in relationships:
-            db_rel = orm.EntityRelationship(
-                story_id=story_id,
-                source_entity=rel["source_entity"],
-                source_label=rel["source_label"],
-                target_entity=rel["target_entity"],
-                target_label=rel["target_label"],
-                relation_type=rel["relation_type"],
-                sentence=rel["sentence"],
-                weight=rel["weight"]
-            )
-            db.add(db_rel)
-        db.commit()
-
-    # build NetworkX graph
-    graph = build_networkx_graph(entities, relationships)
-
-    return GraphResponse(
-        story_id=story_id,
-        **graph
-    )
+    return GraphResponse(story_id=story_id, **build_networkx_graph(entities, list(merged.values())))

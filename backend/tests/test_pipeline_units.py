@@ -2,7 +2,7 @@
 import pytest
 
 from models.schemas import Entity
-from services.contradiction import deduplicate, has_signal, rule_based_prefilter
+from services.contradiction import has_signal, pair_key, rule_based_prefilter
 from services.graph_builder import extract_relationships, extract_statements
 from services.llm import LLMError, _extract_json_object
 
@@ -61,13 +61,14 @@ def test_has_signal():
     assert not has_signal("She wore a crown.", "She is allergic.")
 
 
-def test_deduplicate_keeps_highest_confidence_per_sentence_pair():
-    low = {"sentence_a": "A", "sentence_b": "B", "confidence": 0.86}
-    high = {"sentence_a": "B", "sentence_b": "A", "confidence": 0.97}
-    other = {"sentence_a": "A", "sentence_b": "C", "confidence": 0.9}
-    result = deduplicate([low, high, other])
-    assert len(result) == 2
-    assert result[0] is high
+def test_pair_key_is_order_independent_and_chapter_aware():
+    a = {"chapter_id": 1, "sentence": "Jon never left."}
+    b = {"chapter_id": 2, "sentence": "Jon visited the South."}
+    assert pair_key(a, b) == pair_key(b, a)
+    # same sentences, but chapter 2 was replaced (new id): a new pair to check
+    assert pair_key(a, b) != pair_key(a, {**b, "chapter_id": 3})
+    # two facts from the same sentences are the same check
+    assert pair_key({**a, "fact": "x"}, b) == pair_key({**a, "fact": "y"}, b)
 
 
 # ── relationships and statements ───────────────────────────────────────────
@@ -104,3 +105,16 @@ def test_newline_always_breaks_sentences():
     sentences = [s[2].strip() for s in split_sentences(text)]
     assert sentences == ["Arya Stark is terrified of water and cannot swim.",
                          "Jon Snow has never left the Wall and knows nothing of the South."]
+
+
+def test_mid_line_fragments_are_merged_but_real_sentences_kept():
+    # regression: the parser split "Last spring, Liora led a raid" into "Last" + "spring, ..."
+    from services.nlp import merge_fragments
+    text = "It rained.\nLast spring, Liora led a raid.\n"
+    parser_output = [(0, 11, "It rained.\n"), (11, 15, "Last"), (16, 42, "spring, Liora led a raid.\n")]
+    assert [s[2] for s in merge_fragments(text, parser_output)] == \
+        ["It rained.\n", "Last spring, Liora led a raid.\n"]
+
+    text = 'He said, "Wait." Then he left.\n\n'
+    parser_output = [(0, 16, 'He said, "Wait."'), (17, 31, "Then he left.\n"), (31, 32, "\n")]
+    assert [s[2] for s in merge_fragments(text, parser_output)] == ['He said, "Wait."', "Then he left.\n"]

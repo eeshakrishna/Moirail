@@ -32,7 +32,8 @@ ANSWER_KEY = {
     "GOT.txt": [],
 }
 
-EVAL_STORY_ID_BASE = 900000  # collection ids that can't clash with real stories
+EVAL_STORY_ID_BASE = 900000
+CONFIDENCE_THRESHOLD = 0.85  # same as the store's default  # collection ids that can't clash with real stories
 
 
 def matches(expected, a: str, b: str) -> bool:
@@ -51,8 +52,8 @@ def main():
     # imported after the env var is set: CLASSIFIER_MODEL is read at import
     from services.nlp import analyze
     from services.graph_builder import extract_relationships, extract_statements
-    from services.vector_store import embed_story_facts, search_story_facts, delete_story_facts
-    from services.contradiction import CLASSIFIER_MODEL, find_contradictions
+    from services.vector_store import embed_chapter_facts, delete_story_facts
+    from services.contradiction import CLASSIFIER_MODEL, check_pairs, find_candidates
     from services.llm import MODEL
 
     print(f"classifier model: {CLASSIFIER_MODEL or MODEL}\n")
@@ -67,13 +68,24 @@ def main():
         rels = extract_relationships(text, entities, sentences)
         stmts = extract_statements(entities, sentences, rels)
         delete_story_facts(story_id)
-        n_facts = embed_story_facts(story_id, rels, stmts)
+        n_facts = embed_chapter_facts(story_id, chapter_id=story_id, chapter_number=1,
+                                      relationships=rels, statements=stmts)
 
         try:
             for run in range(args.runs):
-                facts = search_story_facts(story_id, "character location relationship event", n_results=50)
-                result = find_contradictions(story_id=story_id, new_facts=facts)
-                found = [(c["sentence_a"], c["sentence_b"]) for c in result["contradictions"]]
+                # every candidate, no budget cap: this measures detection quality
+                candidates = find_candidates(story_id)
+                checks = check_pairs(candidates)
+                result = {
+                    "pairs_checked": len(checks),
+                    "pairs_skipped": 0,
+                    "errors": [c["error"] for c in checks if c["error"]],
+                }
+                found = [
+                    (c["pair"]["sentence_a"], c["pair"]["sentence_b"]) for c in checks
+                    if c["result"] and c["result"]["is_contradiction"]
+                    and c["result"]["confidence"] >= CONFIDENCE_THRESHOLD
+                ]
 
                 hits = [e for e in expected if any(matches(e, a, b) for a, b in found)]
                 false_pos = [(a, b) for a, b in found if not any(matches(e, a, b) for e in expected)]
@@ -83,7 +95,7 @@ def main():
 
                 print(f"{fname} run {run + 1}: {len(hits)}/{len(expected)} caught, "
                       f"{len(false_pos)} false positive(s), {n_facts} facts, "
-                      f"{result['pairs_checked']} LLM checks, {len(result['errors'])} errors, {result['pairs_skipped']} over cap")
+                      f"{result['pairs_checked']} LLM checks, {len(result['errors'])} errors")
                 for e in misses:
                     print(f"   MISSED  {e[0]!r} <> {e[1]!r}")
                 for a, b in false_pos:
