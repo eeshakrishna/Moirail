@@ -1,9 +1,20 @@
+import logging
+import os
 import threading
+from pathlib import Path
 
 import spacy
 from spacy.language import Language
 from models.schemas import Entity
 from typing import List, Tuple
+
+log = logging.getLogger(__name__)
+
+# Session 8: en_core_web_trf's entity recognizer, fine-tuned on fantasy text
+# (tools/ner_training/finetune.py). Same architecture and weights as the stock
+# one, continued training, plus four labels the stock model lacks.
+FINETUNED_NER_DIR = Path(__file__).resolve().parents[1] / "ner" / "ner_finetuned"
+NEW_LABELS = ["FACTION", "TITLE", "CREATURE", "ARTIFACT"]   # order matters: matches training
 
 
 @Language.component("newline_sentencizer")
@@ -29,10 +40,25 @@ def newline_sentencizer(doc):
     return doc
 
 
+def _load_finetuned_ner(nlp) -> bool:
+    if os.getenv("MOIRAIL_FINETUNED_NER", "1") == "0" or not FINETUNED_NER_DIR.exists():
+        return False
+    ner = nlp.get_pipe("ner")
+    for label in NEW_LABELS:
+        ner.add_label(label)      # resize the output layer to the fine-tuned shape
+    ner.from_disk(FINETUNED_NER_DIR)
+    # add_label marks new labels "unseen" and masks them out of predictions
+    # until training sees them. The fine-tuning saw every one of them.
+    ner.model.attrs["unseen_classes"] = set()
+    return True
+
+
 # Load once at startup, not on every request. Shared by graph_builder so the
 # transformer model is only held in memory once.
 nlp = spacy.load("en_core_web_trf")
 nlp.add_pipe("newline_sentencizer", before="parser")
+FINETUNED_NER = _load_finetuned_ner(nlp)
+log.info("NER: %s", "en_core_web_trf, fine-tuned" if FINETUNED_NER else "en_core_web_trf (stock)")
 
 # Background jobs can index several chapters at once. One pipeline run at a
 # time keeps memory predictable and avoids relying on thread safety of the

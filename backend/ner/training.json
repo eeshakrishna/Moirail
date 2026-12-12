@@ -1,0 +1,403 @@
+{
+  "split": "all",
+  "start_dev": {
+    "f": 0.712,
+    "p": 0.815,
+    "r": 0.632,
+    "per_type": {
+      "PERSON": {
+        "p": 0.867,
+        "r": 0.926,
+        "f": 0.896,
+        "support": 459
+      },
+      "GPE": {
+        "p": 0.702,
+        "r": 0.72,
+        "f": 0.711,
+        "support": 118
+      },
+      "FACTION": {
+        "p": 0.304,
+        "r": 0.292,
+        "f": 0.298,
+        "support": 24
+      },
+      "CREATURE": {
+        "p": 0.0,
+        "r": 0.0,
+        "f": 0.0,
+        "support": 51
+      },
+      "TITLE": {
+        "p": 0.0,
+        "r": 0.0,
+        "f": 0.0,
+        "support": 158
+      },
+      "ARTIFACT": {
+        "p": 0.0,
+        "r": 0.0,
+        "f": 0.0,
+        "support": 8
+      },
+      "ALL": {
+        "p": 0.815,
+        "r": 0.632,
+        "f": 0.712,
+        "support": 818
+      }
+    },
+    "stock_agreement_other_labels": 1.0
+  },
+  "best_dev": {
+    "f": 0.883,
+    "p": 0.857,
+    "r": 0.91,
+    "per_type": {
+      "PERSON": {
+        "p": 0.901,
+        "r": 0.976,
+        "f": 0.937,
+        "support": 459
+      },
+      "GPE": {
+        "p": 0.825,
+        "r": 0.881,
+        "f": 0.852,
+        "support": 118
+      },
+      "FACTION": {
+        "p": 0.406,
+        "r": 0.542,
+        "f": 0.464,
+        "support": 24
+      },
+      "CREATURE": {
+        "p": 0.527,
+        "r": 0.569,
+        "f": 0.547,
+        "support": 51
+      },
+      "TITLE": {
+        "p": 0.955,
+        "r": 0.937,
+        "f": 0.946,
+        "support": 158
+      },
+      "ARTIFACT": {
+        "p": 0.667,
+        "r": 0.25,
+        "f": 0.364,
+        "support": 8
+      },
+      "ALL": {
+        "p": 0.857,
+        "r": 0.91,
+        "f": 0.883,
+        "support": 818
+      }
+    },
+    "stock_agreement_other_labels": 0.909
+  },
+  "epochs": [
+    {
+      "epoch": 0,
+      "dev_f": 0.712,
+      "dev_p": 0.815,
+      "dev_r": 0.632,
+      "stock_agreement_other_labels": 1.0
+    },
+    {
+      "epoch": 1,
+      "loss": 3472.39990234375,
+      "dev_f": 0.819,
+      "dev_p": 0.84,
+      "dev_r": 0.8,
+      "stock_agreement_other_labels": 0.908,
+      "seconds": 19.9
+    },
+    {
+      "epoch": 2,
+      "loss": 2271.699951171875,
+      "dev_f": 0.837,
+      "dev_p": 0.851,
+      "dev_r": 0.824,
+      "stock_agreement_other_labels": 0.934,
+      "seconds": 22.9
+    },
+    {
+      "epoch": 3,
+      "loss": 3011.199951171875,
+      "dev_f": 0.837,
+      "dev_p": 0.824,
+      "dev_r": 0.85,
+      "stock_agreement_other_labels": 0.917,
+      "seconds": 22.3
+    },
+    {
+      "epoch": 4,
+      "loss": 1889.0,
+      "dev_f": 0.852,
+      "dev_p": 0.846,
+      "dev_r": 0.858,
+      "stock_agreement_other_labels": 0.928,
+      "seconds": 22.7
+    },
+    {
+      "epoch": 5,
+      "loss": 1683.9000244140625,
+      "dev_f": 0.849,
+      "dev_p": 0.844,
+      "dev_r": 0.855,
+      "stock_agreement_other_labels": 0.923,
+      "seconds": 21.0
+    },
+    {
+      "epoch": 6,
+      "loss": 1645.4000244140625,
+      "dev_f": 0.856,
+      "dev_p": 0.867,
+      "dev_r": 0.845,
+      "stock_agreement_other_labels": 0.919,
+      "seconds": 21.3
+    },
+    {
+      "epoch": 7,
+      "loss": 1578.0,
+      "dev_f": 0.859,
+      "dev_p": 0.853,
+      "dev_r": 0.866,
+      "stock_agreement_other_labels": 0.921,
+      "seconds": 22.0
+    },
+    {
+      "epoch": 8,
+      "loss": 1570.0,
+      "dev_f": 0.867,
+      "dev_p": 0.86,
+      "dev_r": 0.875,
+      "stock_agreement_other_labels": 0.905,
+      "seconds": 27.5
+    },
+    {
+      "epoch": 9,
+      "loss": 1443.4000244140625,
+      "dev_f": 0.869,
+      "dev_p": 0.856,
+      "dev_r": 0.881,
+      "stock_agreement_other_labels": 0.917,
+      "seconds": 22.7
+    },
+    {
+      "epoch": 10,
+      "loss": 1375.0999755859375,
+      "dev_f": 0.86,
+      "dev_p": 0.858,
+      "dev_r": 0.863,
+      "stock_agreement_other_labels": 0.911,
+      "seconds": 21.5
+    },
+    {
+      "epoch": 11,
+      "loss": 1333.300048828125,
+      "dev_f": 0.859,
+      "dev_p": 0.853,
+      "dev_r": 0.866,
+      "stock_agreement_other_labels": 0.915,
+      "seconds": 23.4
+    },
+    {
+      "epoch": 12,
+      "loss": 1326.699951171875,
+      "dev_f": 0.87,
+      "dev_p": 0.862,
+      "dev_r": 0.878,
+      "stock_agreement_other_labels": 0.93,
+      "seconds": 22.3
+    },
+    {
+      "epoch": 13,
+      "loss": 1284.0,
+      "dev_f": 0.867,
+      "dev_p": 0.865,
+      "dev_r": 0.869,
+      "stock_agreement_other_labels": 0.913,
+      "seconds": 23.1
+    },
+    {
+      "epoch": 14,
+      "loss": 1264.800048828125,
+      "dev_f": 0.871,
+      "dev_p": 0.867,
+      "dev_r": 0.875,
+      "stock_agreement_other_labels": 0.923,
+      "seconds": 21.7
+    },
+    {
+      "epoch": 15,
+      "loss": 1278.800048828125,
+      "dev_f": 0.874,
+      "dev_p": 0.868,
+      "dev_r": 0.879,
+      "stock_agreement_other_labels": 0.908,
+      "seconds": 21.0
+    },
+    {
+      "epoch": 16,
+      "loss": 1195.9000244140625,
+      "dev_f": 0.875,
+      "dev_p": 0.863,
+      "dev_r": 0.886,
+      "stock_agreement_other_labels": 0.93,
+      "seconds": 22.6
+    },
+    {
+      "epoch": 17,
+      "loss": 1143.5,
+      "dev_f": 0.872,
+      "dev_p": 0.856,
+      "dev_r": 0.888,
+      "stock_agreement_other_labels": 0.931,
+      "seconds": 21.8
+    },
+    {
+      "epoch": 18,
+      "loss": 1151.199951171875,
+      "dev_f": 0.873,
+      "dev_p": 0.866,
+      "dev_r": 0.881,
+      "stock_agreement_other_labels": 0.921,
+      "seconds": 22.8
+    },
+    {
+      "epoch": 19,
+      "loss": 1102.4000244140625,
+      "dev_f": 0.878,
+      "dev_p": 0.867,
+      "dev_r": 0.89,
+      "stock_agreement_other_labels": 0.919,
+      "seconds": 19.9
+    },
+    {
+      "epoch": 20,
+      "loss": 1102.5,
+      "dev_f": 0.873,
+      "dev_p": 0.859,
+      "dev_r": 0.888,
+      "stock_agreement_other_labels": 0.906,
+      "seconds": 22.3
+    },
+    {
+      "epoch": 21,
+      "loss": 1077.300048828125,
+      "dev_f": 0.88,
+      "dev_p": 0.869,
+      "dev_r": 0.891,
+      "stock_agreement_other_labels": 0.91,
+      "seconds": 20.4
+    },
+    {
+      "epoch": 22,
+      "loss": 1060.0,
+      "dev_f": 0.873,
+      "dev_p": 0.866,
+      "dev_r": 0.88,
+      "stock_agreement_other_labels": 0.929,
+      "seconds": 22.6
+    },
+    {
+      "epoch": 23,
+      "loss": 1037.0,
+      "dev_f": 0.879,
+      "dev_p": 0.872,
+      "dev_r": 0.888,
+      "stock_agreement_other_labels": 0.903,
+      "seconds": 22.2
+    },
+    {
+      "epoch": 24,
+      "loss": 1012.2999877929688,
+      "dev_f": 0.883,
+      "dev_p": 0.857,
+      "dev_r": 0.91,
+      "stock_agreement_other_labels": 0.909,
+      "seconds": 36.4
+    },
+    {
+      "epoch": 25,
+      "loss": 991.2999877929688,
+      "dev_f": 0.88,
+      "dev_p": 0.866,
+      "dev_r": 0.894,
+      "stock_agreement_other_labels": 0.918,
+      "seconds": 51.5
+    },
+    {
+      "epoch": 26,
+      "loss": 981.7999877929688,
+      "dev_f": 0.873,
+      "dev_p": 0.855,
+      "dev_r": 0.892,
+      "stock_agreement_other_labels": 0.922,
+      "seconds": 42.5
+    },
+    {
+      "epoch": 27,
+      "loss": 927.7999877929688,
+      "dev_f": 0.88,
+      "dev_p": 0.862,
+      "dev_r": 0.899,
+      "stock_agreement_other_labels": 0.905,
+      "seconds": 66.3
+    },
+    {
+      "epoch": 28,
+      "loss": 913.0,
+      "dev_f": 0.883,
+      "dev_p": 0.869,
+      "dev_r": 0.899,
+      "stock_agreement_other_labels": 0.923,
+      "seconds": 35.7
+    },
+    {
+      "epoch": 29,
+      "loss": 901.2000122070312,
+      "dev_f": 0.879,
+      "dev_p": 0.872,
+      "dev_r": 0.885,
+      "stock_agreement_other_labels": 0.915,
+      "seconds": 20.7
+    }
+  ],
+  "seed": 0,
+  "rehearsal_spans": {
+    "GPE": 54,
+    "PERSON": 256,
+    "DATE": 286,
+    "TIME": 176,
+    "FACTION": 119,
+    "ORDINAL": 75,
+    "CARDINAL": 724,
+    "WORK_OF_ART": 54,
+    "MONEY": 3,
+    "QUANTITY": 15,
+    "PRODUCT": 2,
+    "LANGUAGE": 14,
+    "EVENT": 3
+  },
+  "config": {
+    "from": "en_core_web_trf ner",
+    "hidden_width": 64,
+    "new_labels": [
+      "FACTION",
+      "TITLE",
+      "CREATURE",
+      "ARTIFACT"
+    ],
+    "dropout": 0.2,
+    "learn_rate": 0.0005,
+    "batch_words": 1500,
+    "patience": 5
+  }
+}

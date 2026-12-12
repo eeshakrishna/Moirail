@@ -5,6 +5,9 @@ Upload a story chapter by chapter. Moirail extracts every character, place and
 faction into a knowledge graph, catches contradictions between chapters, and
 suggests fixes in your own voice.
 
+**[Read the case study](docs/CASE_STUDY.md)** for how it works, what was
+measured, and what went wrong on the way.
+
 ## Backend setup
 
 Requires Python 3.11, PostgreSQL and a Groq API key.
@@ -86,3 +89,11 @@ python scripts/eval_contradictions.py     # live LLM: precision/recall on plante
 
 `tools/annotation_tool/` holds the annotation tool and raw annotations.
 `python clean_dataset.py` there builds `dataset/train.spacy` and `dev.spacy`.
+
+`tools/ner_training/` fine-tunes en_core_web_trf's entity recognizer on that
+data (adding FACTION, TITLE, CREATURE and ARTIFACT) and evaluates it on whole
+books held out of training. Results and the full pipeline are in its README.
+The fine-tuned recognizer ships in `backend/ner/` and loads automatically; set
+`MOIRAIL_FINETUNED_NER=0` to run the stock model alone.
+Stories indexed before it existed keep their old entities until
+`python scripts/reindex.py` is run from `backend/`.
