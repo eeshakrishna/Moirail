@@ -1,0 +1,5 @@
+# rebuilt by prepare.py / features.py / train.py
+data/
+models/
+__pycache__/
+*.log
