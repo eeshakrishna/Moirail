@@ -29,6 +29,7 @@ class Story(Base):
     relationships = relationship("EntityRelationship", back_populates="story", **_cascade())
     contradictions = relationship("Contradiction", back_populates="story", **_cascade())
     style_profile = relationship("StyleProfile", back_populates="story", uselist=False, **_cascade())
+    jobs = relationship("Job", order_by="Job.id.desc()", **_cascade())
 
 
 class Chapter(Base):
@@ -120,6 +121,8 @@ class Contradiction(Base):
     fact_a = Column(Text)
     fact_b = Column(Text)
     shared_entities = Column(String)
+    title = Column(String)
+    category = Column(String)   # services.contradiction.CATEGORIES
     confidence = Column(Float, nullable=False)
     reason = Column(Text)
     severity = Column(String)
@@ -138,6 +141,38 @@ class Contradiction(Base):
     story = relationship("Story", back_populates="contradictions")
     chapter_a = relationship("Chapter", foreign_keys=[chapter_a_id])
     chapter_b = relationship("Chapter", foreign_keys=[chapter_b_id])
+
+
+JOB_STATUSES = ("queued", "running", "succeeded", "failed")
+# The stages a job really goes through, in order. Only real steps are listed:
+# the frontend shows exactly these, so progress is never invented.
+JOB_STAGES = {
+    "chapter": ("entities", "relationships", "facts", "contradictions"),
+    "scan": ("contradictions",),
+}
+
+
+class Job(Base):
+    """
+    Background processing for a chapter upload (index + contradiction scan)
+    or a whole-story scan. Polled by the frontend's analysis screen.
+    `progress` is JSON with real counts: entities, sentences, relationships,
+    statements, facts, pairs_checked, remaining, contradictions_found, llm_errors.
+    """
+    __tablename__ = "jobs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    story_id = Column(Integer, ForeignKey("stories.id", ondelete="CASCADE"), nullable=False, index=True)
+    chapter_id = Column(Integer, ForeignKey("chapters.id", ondelete="SET NULL"))
+    chapter_number = Column(Integer)
+    kind = Column(String, nullable=False)                   # chapter / scan
+    status = Column(String, nullable=False, default="queued", server_default="queued")
+    stage = Column(String)
+    progress_json = Column(Text, nullable=False, default="{}", server_default="{}")
+    error = Column(Text)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    finished_at = Column(DateTime(timezone=True))
 
 
 class StyleProfile(Base):

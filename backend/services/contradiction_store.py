@@ -20,6 +20,13 @@ from services.llm import MODEL
 from services.recommendation import generate_recommendation
 
 
+def _fallback_title(pair: Dict) -> str:
+    """If the model gave no title, name it after the shared entity and chapters."""
+    who = (pair["shared"] or "Story").split(", ")[0]
+    a, b = pair["chapter_a_number"], pair["chapter_b_number"]
+    return f"{who}: chapter {a}" + ("" if a == b else f" vs chapter {b}")
+
+
 def _style_profile(db: Session, story_id: int) -> Optional[Dict]:
     record = db.query(orm.StyleProfile).filter(orm.StyleProfile.story_id == story_id).first()
     return json.loads(record.style_profile_json) if record else None
@@ -89,6 +96,7 @@ def scan(
                 chapter_a_id=pair["chapter_a_id"], chapter_b_id=pair["chapter_b_id"],
                 sentence_a=pair["sentence_a"], sentence_b=pair["sentence_b"],
                 fact_a=pair["fact_a"], fact_b=pair["fact_b"], shared_entities=pair["shared"],
+                title=verdict["title"] or _fallback_title(pair), category=verdict["category"],
                 confidence=verdict["confidence"], reason=verdict["reason"],
                 severity=verdict["severity"], similarity=pair["similarity"],
             )

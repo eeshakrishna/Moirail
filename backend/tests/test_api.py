@@ -26,7 +26,8 @@ def make_story(client, title="Westeros"):
 
 
 def upload_text(client, story_id, text, name="chapter.txt", params=None, **form):
-    return client.post(f"{API}/stories/{story_id}/chapters", params=params or {},
+    """Uploads without the automatic scan, so tests control scans themselves."""
+    return client.post(f"{API}/stories/{story_id}/chapters", params={"scan": "false", **(params or {})},
                        files={"file": (name, text.encode(), "text/plain")}, data=form)
 
 
@@ -62,8 +63,10 @@ def test_chapter_detail_has_text_and_entities(client):
 
 
 def test_legacy_upload_creates_a_one_chapter_story(client):
-    r = client.post(f"{API}/upload", files={"file": ("GOT.txt", fixture_text("GOT.txt").encode(), "text/plain")})
-    assert r.status_code == 200, r.text
+    r = client.post(f"{API}/upload", params={"scan": "false"},
+                    files={"file": ("GOT.txt", fixture_text("GOT.txt").encode(), "text/plain")})
+    assert r.status_code == 202, r.text
+    assert r.json()["job"]["kind"] == "chapter"
     story = client.get(f"{API}/stories/{r.json()['id']}").json()
     assert story["title"] == "GOT.txt"
     assert [c["number"] for c in story["chapters"]] == [1]
@@ -172,7 +175,7 @@ def test_replacing_a_chapter_clears_its_contradictions_and_rechecks(client, fake
     assert len(scan(client, sid)["new_contradictions"]) == 1
 
     r = upload_text(client, sid, JON_CH2_FIXED, number=2, params={"replace": "true"})
-    assert r.status_code == 201, r.text
+    assert r.status_code == 202, r.text
     assert client.get(f"{API}/stories/{sid}/contradictions").json()["contradictions"] == []
 
     result = scan(client, sid)
@@ -182,7 +185,8 @@ def test_replacing_a_chapter_clears_its_contradictions_and_rechecks(client, fake
 
 def test_budget_batches_until_every_pair_is_checked(client, fake_llm):
     fake_llm.contradictions = EMBER_CONTRADICTIONS
-    r = client.post(f"{API}/upload", files={"file": ("ember.txt", fixture_text("contra_ember.txt").encode(), "text/plain")})
+    r = client.post(f"{API}/upload", params={"scan": "false"},
+                    files={"file": ("ember.txt", fixture_text("contra_ember.txt").encode(), "text/plain")})
     sid = r.json()["id"]
 
     first = scan(client, sid, budget=2)
@@ -273,3 +277,118 @@ def test_chapter_scan_finds_pairs_whose_match_only_shows_from_the_earlier_side(c
     assert all(c["label"] == "Chapter 1 vs Chapter 2" for c in result["new_contradictions"])
     # and a full rescan finds nothing new
     assert scan(client, sid)["new_contradictions"] == []
+
+
+# ── background jobs ────────────────────────────────────────────────────────
+# TestClient runs background tasks before returning the response, so a job
+# has finished by the time the upload call returns.
+
+def get_job(client, job_id):
+    r = client.get(f"{API}/jobs/{job_id}")
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_upload_job_runs_every_stage_and_finds_contradictions(client, fake_llm):
+    fake_llm.contradictions = [JON_CONTRADICTION]
+    sid = make_story(client)
+    first = client.post(f"{API}/stories/{sid}/chapters",
+                        files={"file": ("c1.txt", JON_CH1.encode(), "text/plain")})
+    assert first.status_code == 202, first.text
+    assert first.json()["job"]["status"] == "queued"
+
+    r = client.post(f"{API}/stories/{sid}/chapters", files={"file": ("c2.txt", JON_CH2.encode(), "text/plain")})
+    job = get_job(client, r.json()["job"]["id"])
+    assert job["status"] == "succeeded" and job["error"] is None
+    assert job["stages"] == ["entities", "relationships", "facts", "contradictions"]
+    assert job["stage"] == "contradictions" and job["chapter_number"] == 2
+    p = job["progress"]
+    assert p["entities"] > 0 and p["facts"] > 0 and p["sentences"] == 1
+    assert p["pairs_checked"] > 0 and p["remaining"] == 0 and p["contradictions_found"] == 1
+    assert job["finished_at"]
+
+    contradictions = client.get(f"{API}/stories/{sid}/contradictions").json()["contradictions"]
+    assert len(contradictions) == 1
+    assert contradictions[0]["title"] == "Fake title" and contradictions[0]["category"] == "location"
+
+    story = client.get(f"{API}/stories/{sid}").json()
+    assert story["active_jobs"] == [] and story["latest_job"]["id"] == job["id"]
+    listed = client.get(f"{API}/stories/{sid}/jobs").json()
+    assert [j["id"] for j in listed][:1] == [job["id"]]
+    assert client.get(f"{API}/stories/{sid}/jobs", params={"active": "true"}).json() == []
+
+
+def test_failed_indexing_removes_the_chapter(client, monkeypatch):
+    import services.ingest
+
+    def broken(text):
+        raise RuntimeError("model exploded")
+    monkeypatch.setattr(services.ingest, "analyze", broken)
+
+    sid = make_story(client)
+    r = client.post(f"{API}/stories/{sid}/chapters", files={"file": ("c1.txt", JON_CH1.encode(), "text/plain")})
+    job = get_job(client, r.json()["job"]["id"])
+    assert job["status"] == "failed" and "model exploded" in job["error"]
+    assert job["stage"] == "entities"
+    assert client.get(f"{API}/stories/{sid}").json()["chapters"] == []
+
+
+def test_llm_outage_keeps_the_chapter_and_investigate_finishes_the_scan(client, fake_llm):
+    fake_llm.contradictions = [JON_CONTRADICTION]
+    sid = make_story(client)
+    upload_text(client, sid, JON_CH1)
+    fake_llm.fail = True
+    r = client.post(f"{API}/stories/{sid}/chapters", files={"file": ("c2.txt", JON_CH2.encode(), "text/plain")})
+    job = get_job(client, r.json()["job"]["id"])
+    assert job["status"] == "succeeded"            # the chapter itself is saved
+    assert "stopped early" in job["error"]
+    assert job["progress"]["remaining"] > 0 and job["progress"]["llm_errors"] > 0
+    assert [c["number"] for c in client.get(f"{API}/stories/{sid}").json()["chapters"]] == [1, 2]
+
+    # a scan job with the LLM still down fails
+    failed = client.post(f"{API}/stories/{sid}/investigate")
+    assert failed.status_code == 202
+    assert get_job(client, failed.json()["id"])["status"] == "failed"
+
+    fake_llm.fail = False
+    inv = client.post(f"{API}/stories/{sid}/investigate").json()
+    done = get_job(client, inv["id"])
+    assert done["kind"] == "scan" and done["stages"] == ["contradictions"]
+    assert done["status"] == "succeeded" and done["error"] is None
+    assert done["progress"]["remaining"] == 0 and done["progress"]["contradictions_found"] == 1
+
+
+def test_changes_are_refused_while_a_job_is_active(client, db):
+    from models import orm
+    sid = make_story(client)
+    upload_text(client, sid, JON_CH1)
+    db.add(orm.Job(story_id=sid, kind="scan", status="running", stage="contradictions"))
+    db.commit()
+
+    assert client.delete(f"{API}/stories/{sid}/chapters/1").status_code == 409
+    assert client.delete(f"{API}/stories/{sid}").status_code == 409
+    assert client.post(f"{API}/stories/{sid}/contradictions/scan").status_code == 409
+    story = client.get(f"{API}/stories/{sid}").json()
+    assert [j["status"] for j in story["active_jobs"]] == ["running"]
+
+
+def test_restart_recovery_fails_stale_jobs_and_drops_unindexed_chapters(client, db):
+    from models import orm
+    from services.ingest import create_chapter
+    from services.jobs import create_job, recover_interrupted_jobs
+
+    sid = make_story(client)
+    upload_text(client, sid, JON_CH1)                   # indexed, job finished
+    story = db.get(orm.Story, sid)
+    half = create_chapter(db, story, JON_CH2)          # stored, never indexed
+    stuck = create_job(db, sid, "chapter", half)
+    stuck.status, stuck.stage = "running", "relationships"
+    scanning = create_job(db, sid, "scan")
+    scanning.status = "running"
+    db.commit()
+
+    assert recover_interrupted_jobs() == 2
+    assert get_job(client, stuck.id)["status"] == "failed"
+    assert "upload it again" in get_job(client, stuck.id)["error"]
+    assert get_job(client, scanning.id)["error"] == "Interrupted by a server restart."
+    assert [c["number"] for c in client.get(f"{API}/stories/{sid}").json()["chapters"]] == [1]

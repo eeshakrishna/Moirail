@@ -27,8 +27,23 @@ Rules:
 - Statements that could both be true at once are NOT contradictions
 - Judge only what the statements actually say; do not assume extra facts
 
+If it is a contradiction, also give:
+- title: 3 to 7 words naming the inconsistency, e.g. "Jon's travels contradict his oath"
+- category, exactly one of:
+    location     where someone or something is, or has been
+    timeline     when things happen, their order, ages, alive or dead
+    ability      skills, powers, fears, physical limits (can / cannot)
+    relationship family, allegiance, loyalty, who knows whom
+    character    identity, appearance, personality, background
+    world_rule   how magic, society or the world works
+    object       items and artifacts: who has them, what they are
+    other        anything else
+
 Respond with ONLY valid JSON, no markdown, no explanation:
-{{"is_contradiction": true or false, "confidence": 0.0 to 1.0, "reason": "one sentence", "severity": "low" or "medium" or "high"}}"""
+{{"is_contradiction": true or false, "confidence": 0.0 to 1.0, "reason": "one sentence", "severity": "low" or "medium" or "high", "title": "short title or empty", "category": "one category or empty"}}"""
+
+CATEGORIES = ("location", "timeline", "ability", "relationship", "character",
+              "world_rule", "object", "other")
 
 # Words that often show up in contradictory statements. These only set the
 # ORDER in which candidate pairs are checked when there are more than
@@ -98,15 +113,18 @@ def check_contradiction_sync(sentence_a: str, sentence_b: str, shared: str) -> D
     """
     result = chat_json(
         CONTRADICTION_PROMPT.format(sentence_a=sentence_a, sentence_b=sentence_b, shared=shared),
-        max_tokens=150,
+        max_tokens=220,
         temperature=0.1,
         model=CLASSIFIER_MODEL
     )
+    category = str(result.get("category") or "").strip().lower().replace(" ", "_")
     return {
         "is_contradiction": bool(result.get("is_contradiction", False)),
         "confidence":       float(result.get("confidence", 0.0)),
         "reason":           str(result.get("reason", "")),
-        "severity":         str(result.get("severity", "low"))
+        "severity":         str(result.get("severity", "low")),
+        "title":            str(result.get("title") or "").strip()[:120],
+        "category":         category if category in CATEGORIES else "other",
     }
 
 

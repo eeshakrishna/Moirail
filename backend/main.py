@@ -1,12 +1,28 @@
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from routers import upload, stories, graph, search, contradictions, style
+from services.jobs import recover_interrupted_jobs
 
 # The schema is managed by Alembic: run `alembic upgrade head` from backend/
 # before starting the server (and after pulling changes to models/orm.py).
 
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # jobs run in-process, so any still queued/running belong to a dead process
+    n = recover_interrupted_jobs()
+    if n:
+        logging.getLogger("moirail").warning("Marked %d interrupted job(s) as failed", n)
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="Moirail API",
     description="The AI that holds the thread of your story world together.",
     version="0.3.0"

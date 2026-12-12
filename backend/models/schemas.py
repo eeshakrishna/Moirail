@@ -37,6 +37,34 @@ class ChapterDetail(ChapterSummary):
     entities: List[Entity]
 
 
+JobKind = Literal["chapter", "scan"]
+JobStatus = Literal["queued", "running", "succeeded", "failed"]
+
+
+class JobOut(BaseModel):
+    """
+    A background job. `stages` lists the real steps of this kind of job in
+    order; `stage` is the one running now (null while queued). `progress`
+    holds counts as they become known: entities, sentences, relationships,
+    statements, facts, pairs_checked, remaining, contradictions_found,
+    llm_errors. On a succeeded job, `error` is a warning (e.g. the scan
+    stopped early); on a failed one, the reason.
+    """
+    id: int
+    story_id: int
+    kind: JobKind
+    status: JobStatus
+    stage: Optional[str] = None
+    stages: List[str]
+    chapter_id: Optional[int] = None
+    chapter_number: Optional[int] = None
+    progress: Dict[str, int]
+    error: Optional[str] = None
+    created_at: datetime
+    updated_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+
+
 class StorySummary(BaseModel):
     id: int
     title: str
@@ -45,27 +73,29 @@ class StorySummary(BaseModel):
     chapter_count: int
     word_count: int
     contradiction_counts: Dict[str, int]   # by status
+    latest_job: Optional[JobOut] = None
 
 
 class StoryDetail(StorySummary):
     chapters: List[ChapterSummary]
+    active_jobs: List[JobOut] = []
 
 
 class ChapterUploadResponse(BaseModel):
+    """202: the chapter text is stored; the job indexes and checks it."""
     story_id: int
     chapter: ChapterSummary
-    entities: List[Entity]
-    facts_embedded: int
+    job: JobOut
     message: str
 
 
 class UploadResponse(BaseModel):
-    """POST /upload: creates a one-chapter story in a single call."""
+    """POST /upload: creates a one-chapter story in a single call (202)."""
     id: int                 # story id
     chapter_id: int
     filename: str
     word_count: int
-    entities: List[Entity]
+    job: JobOut
     message: str
 
 
@@ -128,6 +158,8 @@ class ContradictionOut(BaseModel):
     chapter_a: int
     chapter_b: int
     label: str                       # e.g. "Chapter 1 vs Chapter 3"
+    title: str                       # short name for the inconsistency
+    category: str                    # location / timeline / ability / relationship / character / world_rule / object / other
     sentence_a: str
     sentence_b: str
     fact_a: Optional[str] = None

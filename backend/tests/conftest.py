@@ -57,7 +57,8 @@ class FakeLLM:
             b = prompt.split("Statement B:", 1)[1].split("\n", 1)[0]
             hit = any((x in a and y in b) or (x in b and y in a) for x, y in self.contradictions)
             return {"is_contradiction": hit, "confidence": 0.95 if hit else 0.1,
-                    "reason": "fake reason" if hit else "", "severity": "high"}
+                    "reason": "fake reason" if hit else "", "severity": "high",
+                    "title": "Fake title" if hit else "", "category": "location" if hit else ""}
         if "story consistency coach" in prompt:
             n = sum("story consistency coach" in c for c in self.calls)
             return {"fix_suggestion": f"fake fix {n}", "plot_direction": f"fake plot {n}"}

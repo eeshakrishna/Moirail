@@ -1,3 +1,5 @@
+import threading
+
 import spacy
 from spacy.language import Language
 from models.schemas import Entity
@@ -31,6 +33,11 @@ def newline_sentencizer(doc):
 # transformer model is only held in memory once.
 nlp = spacy.load("en_core_web_trf")
 nlp.add_pipe("newline_sentencizer", before="parser")
+
+# Background jobs can index several chapters at once. One pipeline run at a
+# time keeps memory predictable and avoids relying on thread safety of the
+# transformer model.
+_nlp_lock = threading.Lock()
 
 
 # A sentence as (start_char, end_char, text). Plain tuples, so callers that
@@ -67,7 +74,8 @@ def merge_fragments(text: str, sentences: List[Sentence]) -> List[Sentence]:
 
 def analyze(text: str) -> Tuple[List[Entity], List[Sentence]]:
     """Runs the pipeline once and returns entities and sentence boundaries."""
-    doc = nlp(text)
+    with _nlp_lock:
+        doc = nlp(text)
     entities = [
         Entity(text=ent.text, label=ent.label_, start=ent.start_char, end=ent.end_char)
         for ent in doc.ents
