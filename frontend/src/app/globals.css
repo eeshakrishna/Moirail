@@ -1,0 +1,193 @@
+@import "tailwindcss";
+
+/* ── Moirail: an alternate-1980s wizard's archive ──────────────────────────
+   Pixel details frame the UI; long text stays in Inter. Glow is reserved
+   for things that need attention (primary action, open contradictions). */
+
+@theme {
+  --color-void: #11111f;        /* page background */
+  --color-dusk: #211b38;        /* secondary background, sidebar */
+  --color-slate: #30264d;       /* cards */
+  --color-slate-hi: #3b2f5e;    /* card hover / raised */
+  --color-line: #4a3d78;        /* borders on cards */
+  --color-lavender: #a78bfa;    /* primary */
+  --color-lavender-dim: #7c64c9;
+  --color-cyan: #67e8f9;        /* secondary */
+  --color-gold: #f5c96a;        /* highlight */
+  --color-ink: #f1ecfa;         /* text */
+  --color-mist: #b9b0d4;        /* secondary text */
+  --color-fog: #a39ac8;        /* tertiary text, ≥4.5:1 on cards */
+  --color-ember: #fb7185;       /* high severity / errors */
+  --color-moss: #86efac;        /* resolved / success */
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-pixel: var(--font-press-start), ui-monospace, monospace;
+  --font-terminal: var(--font-vt323), ui-monospace, monospace;
+}
+
+html {
+  background: var(--color-void);
+  color: var(--color-ink);
+  color-scheme: dark;
+}
+
+body {
+  font-family: var(--font-sans);
+  min-height: 100dvh;
+  background:
+    radial-gradient(ellipse 80% 50% at 70% -10%, rgb(167 139 250 / 0.10), transparent 60%),
+    radial-gradient(ellipse 60% 40% at 0% 100%, rgb(103 232 249 / 0.05), transparent 60%),
+    var(--color-void);
+}
+
+::selection {
+  background: rgb(167 139 250 / 0.4);
+  color: var(--color-ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-cyan);
+  outline-offset: 3px;
+}
+
+/* ── pixel frame: stepped corners drawn with four offset shadows ─────────── */
+
+@utility px-frame {
+  --frame: var(--color-line);
+  box-shadow:
+    0 -2px 0 0 var(--frame),
+    0 2px 0 0 var(--frame),
+    -2px 0 0 0 var(--frame),
+    2px 0 0 0 var(--frame);
+  margin: 2px;
+}
+
+@utility px-frame-lg {
+  --frame: var(--color-line);
+  box-shadow:
+    0 -4px 0 0 var(--frame),
+    0 4px 0 0 var(--frame),
+    -4px 0 0 0 var(--frame),
+    4px 0 0 0 var(--frame);
+  margin: 4px;
+}
+
+/* a pixel frame plus a soft neon glow, for the one primary thing on a screen */
+@utility px-glow {
+  --frame: var(--color-lavender);
+  box-shadow:
+    0 -2px 0 0 var(--frame),
+    0 2px 0 0 var(--frame),
+    -2px 0 0 0 var(--frame),
+    2px 0 0 0 var(--frame),
+    0 0 24px 2px rgb(167 139 250 / 0.35);
+  margin: 2px;
+}
+
+/* dark translucent panel */
+@utility panel {
+  background: rgb(33 27 56 / 0.78);
+  backdrop-filter: blur(6px);
+}
+
+/* the pixel font is small and wide: track it out and never let it wrap mid-word */
+@utility pixel {
+  font-family: var(--font-pixel);
+  letter-spacing: 0.04em;
+  line-height: 1.6;
+  -webkit-font-smoothing: none;
+}
+
+@utility terminal {
+  font-family: var(--font-terminal);
+  line-height: 1.15;
+}
+
+/* ── CRT scanlines over the whole app, very faint ───────────────────────── */
+
+.crt::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 100;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgb(0 0 0 / 0) 0,
+    rgb(0 0 0 / 0) 2px,
+    rgb(0 0 0 / 0.12) 3px
+  );
+  mix-blend-mode: multiply;
+}
+
+/* blinking terminal cursor */
+@keyframes blink {
+  50% { opacity: 0; }
+}
+.cursor-blink {
+  animation: blink 1s steps(1) infinite;
+}
+
+/* stepped loader bar: chunky blocks fill one at a time */
+@keyframes stepfill {
+  from { background-position: 0 0; }
+  to { background-position: 64px 0; }
+}
+.loader-stripes {
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--color-lavender) 0 12px,
+    transparent 12px 16px
+  );
+  animation: stepfill 1.2s steps(4) infinite;
+}
+
+/* manuscript passage highlights */
+mark.passage {
+  background: rgb(245 201 106 / 0.18);
+  color: inherit;
+  box-shadow: inset 0 -2px 0 var(--color-gold);
+  padding: 0 2px;
+  border-radius: 1px;
+}
+mark.passage[data-active="true"] {
+  background: rgb(245 201 106 / 0.35);
+}
+mark.passage[data-side="b"] {
+  background: rgb(103 232 249 / 0.14);
+  box-shadow: inset 0 -2px 0 var(--color-cyan);
+}
+mark.passage[data-side="b"][data-active="true"] {
+  background: rgb(103 232 249 / 0.30);
+}
+
+/* thin scrollbars that match the panels */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* React Flow, dressed for the archive */
+.moirail-flow {
+  --xy-background-color: transparent;
+  --xy-edge-stroke: var(--color-line);
+  --xy-controls-button-background-color: var(--color-dusk);
+  --xy-controls-button-background-color-hover: var(--color-slate);
+  --xy-controls-button-color: var(--color-mist);
+  --xy-controls-button-color-hover: var(--color-ink);
+  --xy-controls-button-border-color: var(--color-line);
+  --xy-controls-box-shadow: none;
+}
+.moirail-flow .react-flow__node-entity {
+  border: 0;
+  background: transparent;
+  padding: 0;
+}

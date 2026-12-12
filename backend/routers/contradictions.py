@@ -20,7 +20,7 @@ from models.schemas import (
     ChapterStats, ContradictionList, ContradictionOut, ContradictionStats,
     ContradictionStatus, ContradictionUpdate, ScanResponse, TimelinePoint
 )
-from routers.common import get_chapter_or_404, get_story_or_404
+from routers.common import ensure_idle, get_chapter_or_404, get_story_or_404
 from services import contradiction_store
 
 router = APIRouter()
@@ -31,6 +31,8 @@ def to_out(c: orm.Contradiction) -> ContradictionOut:
     label = f"Chapter {a}" if a == b else f"Chapter {a} vs Chapter {b}"
     return ContradictionOut(
         id=c.id, story_id=c.story_id, chapter_a=a, chapter_b=b, label=label,
+        title=c.title or (c.shared_entities or "Contradiction").split(", ")[0],
+        category=c.category or "other",
         sentence_a=c.sentence_a, sentence_b=c.sentence_b, fact_a=c.fact_a, fact_b=c.fact_b,
         shared_entities=c.shared_entities, confidence=c.confidence, reason=c.reason,
         severity=c.severity, similarity=c.similarity, status=c.status,
@@ -59,6 +61,7 @@ def scan_contradictions(
     stores the results. Call again while `remaining` > 0 to continue.
     """
     get_story_or_404(db, story_id)
+    ensure_idle(db, story_id)
     if chapter is not None:
         get_chapter_or_404(db, story_id, chapter)
 
